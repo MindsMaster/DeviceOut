@@ -56,10 +56,10 @@ function Set-Pending {
     } | ConvertTo-Json | Set-Content "$pending\manifest.json" -Encoding utf8
 }
 
-function Test-Dialog([string] $log, [string] $text) {
+function Test-Log([string] $log, [string[]] $patterns) {
     if (-not (Test-Path $log)) { return $false }
     $content = Get-Content $log -Raw
-    return $content -match 'Message box \(OK\)' -and $content -match $text
+    return -not ($patterns | Where-Object { $content -notmatch $_ })
 }
 
 function Stop-Dialogs {
@@ -83,7 +83,7 @@ $lock = [IO.File]::Open($dll, 'Open', 'Read', 'Read')
 Assert ((Invoke-Setup $Setup $quiet) -ne 0) 'a quiet install fails without waiting for a click'
 $log = "$env:TEMP\smoke-setup.log"
 $p = Start-Process $Setup -ArgumentList '/SILENT', '/NORESTART', '/UPDATE=1', '/LANG=en', "/LOG=`"$log`"" -PassThru
-Assert (Wait-Until { Test-Dialog $log 'in use by a host' } 60) 'an install from the updater shows its error'
+Assert (Wait-Until { Test-Log $log 'Message box \(OK\)', 'in use by a host' } 60) 'an install from the updater shows its error'
 Assert (-not $p.HasExited) 'the error stays on screen'
 Stop-Dialogs
 $lock.Close()
@@ -106,7 +106,7 @@ Assert ((Invoke-Setup $oldSetup $quiet) -eq 0) '1.2.0 installs'
 Assert ((Get-Version $dll) -eq '1.2.0') '1.2.0 is in place'
 Set-Pending
 Start-Process $updater -ArgumentList '--apply-pending'
-Assert (Wait-Until { Select-String "apply: ok $Version" "$data\update.log" -Quiet -ErrorAction SilentlyContinue } 120) 'the 1.2.0 updater reports success'
+Assert (Wait-Until { Test-Log "$data\update.log" "apply: ok $Version" } 120) 'the 1.2.0 updater reports success'
 Assert ((Get-Version $dll) -eq $Version) 'the plugin was upgraded'
 Assert ((Get-Version $updater) -eq $Version) 'the updater was upgraded'
 Stop-Dialogs
@@ -120,7 +120,7 @@ $p = Start-Process $updater -ArgumentList '--apply-pending' -PassThru
 Assert ($p.WaitForExit(15000)) 'the updater exits right after starting the installer'
 Assert (Wait-Until { (Get-Version $dll) -eq $Version } 120) 'the plugin was upgraded'
 Assert (-not (Test-Path "$env:TEMP\deviceout-updater-1.exe")) 'copies left by older updaters are removed'
-Assert (Wait-Until { Test-Dialog "$data\inno-setup.log" 'Reopen the host' } 30) 'the installer tells the user to reopen the host'
+Assert (Wait-Until { Test-Log "$data\inno-setup.log" 'Message box \(OK\)', 'Reopen the host' } 30) 'the installer tells the user to reopen the host'
 Stop-Dialogs
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 @{ last_check = $now; last_attempt = $now; last_install_error = 'stale' } | ConvertTo-Json | Set-Content "$data\state.json"
