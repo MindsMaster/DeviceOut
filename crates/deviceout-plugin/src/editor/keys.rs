@@ -16,6 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const CLAIM: PCWSTR = w!("DeviceOut.Keys");
 const COMPOSING: PCWSTR = w!("DeviceOut.Composing");
+const BUSY: usize = 2;
+const IDLE: usize = 1;
 const EXTENDED: LPARAM = 1 << 24;
 /// 左 Ctrl 的扫描码和松开标志
 const CONTROL_RELEASED: LPARAM = 0xC01D_0001;
@@ -90,10 +92,19 @@ impl Claim {
 
 /// 点击结束拼字时 输入法会吞掉按下
 pub(super) fn note_composing(window: HWND, composing: bool) {
+    let held = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0;
+    mark_press(window, composing, held);
+}
+
+/// 松开的消息在下一帧前必已处理
+fn mark_press(window: HWND, composing: bool, held: bool) {
     unsafe {
-        if composing {
-            SetPropW(window, COMPOSING, 1 as _);
-        } else if GetAsyncKeyState(i32::from(VK_LBUTTON)) >= 0 {
+        let mark = GetPropW(window, COMPOSING) as usize;
+        if composing || (held && mark != 0) {
+            SetPropW(window, COMPOSING, BUSY as _);
+        } else if mark == BUSY {
+            SetPropW(window, COMPOSING, IDLE as _);
+        } else {
             RemovePropW(window, COMPOSING);
         }
     }
@@ -251,6 +262,14 @@ mod tests {
             }
         }
 
+        fn click(&self, messages: &[u32]) -> Vec<u32> {
+            for message in messages {
+                unsafe { PostMessageW(self.editor, *message, 0, 0) };
+            }
+            let (seen, _) = self.run_host();
+            seen.iter().map(|(message, _)| *message).collect()
+        }
+
         /// 宿主把取到的按键都当快捷键 不再分发
         fn run_host(&self) -> (Keystrokes, Keystrokes) {
             SEEN.take();
@@ -340,28 +359,49 @@ mod tests {
         assert!(typed.iter().all(|(_, key)| *key == VK_ESCAPE), "{typed:?}");
     }
 
+    const CLICK: [u32; 2] = [WM_LBUTTONDOWN, WM_LBUTTONUP];
+
     #[test]
     fn a_press_swallowed_by_the_input_method_is_put_back() {
         let stage = Stage::new();
-        let clicks = |messages: &[u32]| -> Vec<u32> {
-            for message in messages {
-                unsafe { PostMessageW(stage.editor, *message, 0, 0) };
-            }
-            let (seen, _) = stage.run_host();
-            seen.iter().map(|(message, _)| *message).collect()
-        };
-        let whole = [WM_LBUTTONDOWN, WM_LBUTTONUP];
-
         note_composing(stage.editor, true);
-        assert_eq!(clicks(&[WM_LBUTTONUP]), whole);
-        assert_eq!(clicks(&[WM_LBUTTONUP]), [WM_LBUTTONUP]);
+        assert_eq!(stage.click(&[WM_LBUTTONUP]), CLICK);
+        assert_eq!(stage.click(&[WM_LBUTTONUP]), [WM_LBUTTONUP]);
+    }
 
-        note_composing(stage.editor, true);
-        assert_eq!(clicks(&whole), whole);
-
+    #[test]
+    fn a_release_during_a_frame_still_gets_its_press_back() {
+        let stage = Stage::new();
         note_composing(stage.editor, true);
         note_composing(stage.editor, false);
-        assert_eq!(clicks(&[WM_LBUTTONUP]), [WM_LBUTTONUP]);
+        assert_eq!(stage.click(&[WM_LBUTTONUP]), CLICK);
+    }
+
+    #[test]
+    fn a_long_press_that_was_swallowed_is_put_back_too() {
+        let stage = Stage::new();
+        mark_press(stage.editor, true, false);
+        for held in [true, true, true, true, false] {
+            mark_press(stage.editor, false, held);
+        }
+        assert_eq!(stage.click(&[WM_LBUTTONUP]), CLICK);
+    }
+
+    #[test]
+    fn a_click_after_composing_presses_only_once() {
+        let stage = Stage::new();
+        for frames in 0..4 {
+            note_composing(stage.editor, true);
+            for _ in 0..frames {
+                note_composing(stage.editor, false);
+            }
+            assert_eq!(stage.click(&CLICK), CLICK, "{frames}");
+            assert_eq!(stage.click(&[WM_LBUTTONUP]), [WM_LBUTTONUP], "{frames}");
+        }
+        note_composing(stage.editor, true);
+        note_composing(stage.editor, false);
+        note_composing(stage.editor, false);
+        assert_eq!(stage.click(&[WM_LBUTTONUP]), [WM_LBUTTONUP]);
     }
 
     #[test]
