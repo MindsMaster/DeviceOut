@@ -15,6 +15,7 @@ const PERIOD_S: f64 = PERIOD as f64 / RATE;
 struct Track {
     tx: RingProducer,
     away: Vec<(f64, f64)>,
+    resting: bool,
 }
 
 struct Script {
@@ -24,6 +25,7 @@ struct Script {
     seed_ppm: f64,
     phase_s: f64,
     late_s: fn(u64) -> f64,
+    output_stall: Option<(f64, f64)>,
     away: Vec<Vec<(f64, f64)>>,
     end_s: f64,
 }
@@ -37,6 +39,7 @@ impl Default for Script {
             seed_ppm: 0.0,
             phase_s: 0.0,
             late_s: |_| 0.0,
+            output_stall: None,
             away: vec![Vec::new()],
             end_s: 30.0,
         }
@@ -47,6 +50,9 @@ impl Default for Script {
 struct Moment {
     ppm: f64,
     dropouts: u64,
+    fill: u64,
+    starved: u64,
+    discarded: u64,
 }
 
 /// 设备每写一个周期 虚拟时钟前进一个周期
@@ -62,8 +68,8 @@ struct ScriptedSink {
 }
 
 impl ScriptedSink {
-    fn advance(&mut self) {
-        self.clock_s += PERIOD_S;
+    fn advance(&mut self, by_s: f64) {
+        self.clock_s += by_s;
         let rate = RATE * (1.0 + self.script.host_ppm * 1.0e-6);
         let block = vec![0.5f32; self.script.block * 2];
         loop {
@@ -74,9 +80,14 @@ impl ScriptedSink {
                 return;
             }
             for track in &mut self.tracks {
-                if !track.away.iter().any(|&(a, b)| (a..b).contains(&on_time)) {
+                let away = track.away.iter().any(|&(a, b)| (a..b).contains(&on_time));
+                if !away {
+                    if track.resting {
+                        track.tx.rest();
+                    }
                     track.tx.push(&block);
                 }
+                track.resting = away;
             }
             self.blocks += 1;
         }
@@ -109,11 +120,23 @@ impl AudioSink for ScriptedSink {
     fn write(&mut self, _: &[f32]) -> Result<WriteReport, SinkError> {
         // 共享模式启动时立刻取走第一个周期
         if std::mem::replace(&mut self.started, true) {
-            self.advance();
+            self.advance(PERIOD_S);
+        }
+        let mut silent_frames = 0;
+        if let Some((_, stall_s)) = self
+            .script
+            .output_stall
+            .take_if(|(at_s, _)| self.clock_s >= *at_s)
+        {
+            self.advance(stall_s);
+            silent_frames = (stall_s * RATE) as usize - PERIOD * 4;
         }
         self.log.lock().unwrap().push(Moment {
             ppm: self.metrics.drift_ppm(),
             dropouts: self.metrics.stats().underrun_events(),
+            fill: self.metrics.fill_frames(),
+            starved: self.metrics.device_starvations(),
+            discarded: self.metrics.frames_discarded(),
         });
         if self.clock_s >= self.script.end_s {
             self.stop.store(true, Ordering::Relaxed);
@@ -121,7 +144,7 @@ impl AudioSink for ScriptedSink {
         Ok(WriteReport {
             queued_frames: PERIOD * 4,
             thinnest_frames: PERIOD * 3,
-            silent_frames: 0,
+            silent_frames,
         })
     }
 }
@@ -134,6 +157,11 @@ struct Outcome {
 impl Outcome {
     fn dropouts(&self) -> u64 {
         self.log.last().unwrap().dropouts
+    }
+
+    fn discarded_after(&self, from_s: f64) -> u64 {
+        let from = &self.log[(from_s / PERIOD_S) as usize];
+        self.log.last().unwrap().discarded - from.discarded
     }
 
     fn peak_ppm(&self) -> f64 {
@@ -160,6 +188,7 @@ fn play(script: Script) -> Outcome {
             Track {
                 tx,
                 away: away.clone(),
+                resting: false,
             }
         })
         .collect();
@@ -202,6 +231,7 @@ fn fifty_starts_at_the_floor_neither_drop_out_nor_chase_a_false_drift() {
             ..Default::default()
         });
         assert_eq!(run.dropouts(), 0, "第 {start} 次启动断流");
+        assert_eq!(run.discarded_after(0.3), 0, "第 {start} 次启动后误丢");
         assert!(
             run.peak_ppm() < 1_000.0,
             "第 {start} 次启动 ppm 冲到 {:.0}",
@@ -225,6 +255,7 @@ fn a_real_drift_is_still_found_and_a_remembered_one_is_kept() {
             "真实 {host_ppm} ppm 读成 {found:.0}"
         );
         assert_eq!(run.dropouts(), 0);
+        assert_eq!(run.discarded_after(0.3), 0);
     }
 }
 
@@ -265,4 +296,49 @@ fn a_track_that_joins_or_returns_never_starves_the_other() {
     });
     assert_eq!(run.track_gaps[0], 0, "第一路被第二路拖空");
     assert_eq!(run.dropouts(), 0);
+}
+
+const TARGET_FILL: f64 = (0.097 - 0.040) * RATE;
+
+fn mean_fill(log: &[Moment], from_s: f64) -> f64 {
+    let from = (from_s / PERIOD_S) as usize;
+    let watched = &log[from..from + 50];
+    watched.iter().map(|m| m.fill as f64).sum::<f64>() / watched.len() as f64
+}
+
+#[test]
+fn a_host_stall_of_any_length_under_a_second_is_one_dropout() {
+    for late_ms in [90, 120, 250, 320, 700] {
+        let late_s = match late_ms {
+            90 => |block| if block == 100 { 0.09 } else { 0.0 },
+            120 => |block| if block == 100 { 0.12 } else { 0.0 },
+            250 => |block| if block == 100 { 0.25 } else { 0.0 },
+            320 => |block| if block == 100 { 0.32 } else { 0.0 },
+            _ => |block| if block == 100 { 0.7 } else { 0.0 },
+        };
+        let run = play(Script {
+            late_s,
+            end_s: 8.0,
+            ..Default::default()
+        });
+        assert_eq!(run.dropouts(), 1, "卡顿 {late_ms} ms");
+        let back = mean_fill(&run.log, 4.266 + f64::from(late_ms) / 1.0e3 + 1.0);
+        assert!(
+            (back - TARGET_FILL).abs() < 0.025 * RATE,
+            "卡顿 {late_ms} ms 后水位 {back:.0}"
+        );
+    }
+}
+
+#[test]
+fn a_stalled_output_thread_is_a_device_dropout_and_leaves_no_backlog() {
+    let run = play(Script {
+        output_stall: Some((4.0, 0.3)),
+        end_s: 8.0,
+        ..Default::default()
+    });
+    assert_eq!(run.dropouts(), 0, "设备断流被算到宿主头上");
+    assert_eq!(run.log.last().unwrap().starved, 1);
+    let back = mean_fill(&run.log, 4.5);
+    assert!((back - TARGET_FILL).abs() < 0.025 * RATE, "{back:.0}");
 }

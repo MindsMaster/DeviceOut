@@ -4,6 +4,11 @@ use std::sync::{Arc, Mutex};
 use deviceout_core::{BridgeStats, Counters, PullOutcome, RingConsumer, RingLimit};
 
 const QUIET_S: f64 = 0.1;
+/// 更久的停供视为宿主主动停止
+const STALL_S: f64 = 1.0;
+const BACKLOG_S: f64 = 0.02;
+const BACKLOG_WATCH_S: f64 = 0.25;
+const BACKLOG_WATCH_STEPS: f64 = 4.0;
 const FADE_FRAMES: usize = 240;
 const GAP_DECAY: f32 = 0.98;
 const LOGGED_SOURCES: usize = 4;
@@ -57,6 +62,9 @@ struct Source {
     step: usize,
     missing: u64,
     risen: usize,
+    watched: usize,
+    level_sum: usize,
+    behind: bool,
     tail: Vec<f32>,
     seen: Counters,
 }
@@ -65,6 +73,26 @@ impl Source {
     fn entry_level(&self, target: usize, frames: usize) -> usize {
         let half_sawtooth = self.step.saturating_sub(frames) / 2;
         (target + frames + half_sawtooth).min(self.consumer.capacity_frames())
+    }
+
+    fn skip(&mut self, frames: usize) -> usize {
+        self.risen = 0;
+        self.watched = 0;
+        self.level_sum = 0;
+        self.consumer.discard(frames)
+    }
+
+    fn backlog(&mut self, target: usize, rate_hz: f64, frame_s: f64, dt_s: f64) -> Option<usize> {
+        self.watched += 1;
+        self.level_sum += self.consumer.available_frames();
+        let step_s = self.step as f64 * frame_s;
+        if self.watched as f64 * dt_s < BACKLOG_WATCH_S.max(BACKLOG_WATCH_STEPS * step_s) {
+            return None;
+        }
+        let mean = std::mem::take(&mut self.level_sum) / std::mem::take(&mut self.watched);
+        let spare = mean.saturating_sub(target);
+        let tolerated = ((rate_hz * BACKLOG_S) as usize).max(self.step / 4);
+        (spare > tolerated).then_some(spare)
     }
 
     fn pull(&mut self, out: &mut [f32], fade_frames: usize) -> usize {
@@ -79,7 +107,9 @@ impl Source {
             if self.risen < fade_frames {
                 self.risen += 1;
                 let gain = self.risen as f32 / fade_frames as f32;
-                frame.iter_mut().for_each(|s| *s *= gain);
+                for (s, tail) in frame.iter_mut().zip(&self.tail) {
+                    *s = *s * gain + tail * (1.0 - gain);
+                }
             }
         }
         if let Some(last) = played.chunks_exact(channels).next_back() {
@@ -174,6 +204,9 @@ impl Mixer {
                         step: 0,
                         missing: 0,
                         risen: 0,
+                        watched: 0,
+                        level_sum: 0,
+                        behind: false,
                         tail: vec![0.0; self.channels],
                         seen,
                     });
@@ -183,6 +216,25 @@ impl Mixer {
             }
         }
         self.bus.joined.store(self.sources.len(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn catch_up(&mut self) {
+        for source in &mut self.sources {
+            source.behind = source.live;
+        }
+    }
+
+    pub(crate) fn start_over(&mut self) -> usize {
+        let mut discarded = 0;
+        for source in &mut self.sources {
+            source.seen = source.consumer.stats().counters();
+            self.reported = self.reported.peak(&source.seen);
+            discarded += source.skip(source.consumer.available_frames());
+            source.live = false;
+            source.missing = 0;
+            source.quiet_s = 0.0;
+        }
+        discarded
     }
 
     fn levels(&self) -> [usize; LOGGED_SOURCES] {
@@ -233,22 +285,35 @@ impl Mixer {
             let fresh = delta.push_events > 0;
             if fresh {
                 source.quiet_s = 0.0;
-                source.step = source.step.max(delta.frames_pushed as usize);
-                late_samples = late_samples.max(std::mem::take(&mut source.missing));
+                let block = (delta.frames_pushed / delta.push_events) as usize;
+                let steady = (delta.frames_pushed as usize).min(block + frames);
+                source.step = source.step.max(steady);
+                if source.consumer.take_rest() {
+                    source.missing = 0;
+                }
             } else {
                 source.quiet_s += dt_s;
+                if source.quiet_s > STALL_S {
+                    source.missing = 0;
+                }
             }
 
-            if !source.live && fresh {
+            if fresh && (!source.live || std::mem::take(&mut source.behind)) {
                 let entry = source.entry_level(target, frames);
                 let available = source.consumer.available_frames();
                 if available >= entry {
-                    discarded += source.consumer.discard(available - entry);
+                    discarded += source.skip(available - entry);
                     source.live = true;
                 }
             }
             if !source.live {
+                if source.missing > 0 {
+                    source.missing += out.len() as u64;
+                }
                 continue;
+            }
+            if fresh {
+                late_samples = late_samples.max(std::mem::take(&mut source.missing));
             }
 
             let step_s = source.step as f64 * frame_s;
@@ -266,8 +331,11 @@ impl Mixer {
             if filled > 0 && source.quiet_s >= QUIET_S.max(2.0 * step_s) {
                 source.live = false;
                 source.step = 0;
-                source.missing = 0;
+                source.missing += filled as u64;
                 continue;
+            }
+            if let Some(spare) = source.backlog(target, *rate_hz, frame_s, dt_s) {
+                discarded += source.skip(spare);
             }
             live += 1;
             fill = fill.max(source.consumer.available_frames());
@@ -469,12 +537,33 @@ mod tests {
         let (mut tx, _) = join(&mut mixer, 1.0, READY);
 
         let mut out = vec![0.0f32; BLOCK * CHANNELS];
-        for _ in 0..60 {
+        for _ in 0..110 {
             mixer.pull(&mut out, DT, TARGET);
         }
         feed(&mut tx, READY, 1.0);
         assert_eq!(mixer.pull(&mut out, DT, TARGET).live, 1);
         assert_eq!(stats.underrun_events(), 0, "停供被记成了断流");
+    }
+
+    #[test]
+    fn after_a_reconnect_only_new_sound_is_played() {
+        let bus = bus();
+        let (mut mixer, stats) = mixer(&bus);
+        let (mut tx, _) = join(&mut mixer, 1.0, READY);
+        let mut out = vec![0.0f32; BLOCK * CHANNELS];
+        assert_eq!(mixer.pull(&mut out, DT, TARGET).live, 1);
+
+        feed(&mut tx, 100, 1.0);
+        assert!(tx.stats().overrun_events() > 0);
+        assert_eq!(mixer.start_over(), 64);
+        assert_eq!(mixer.pull(&mut out, DT, TARGET).live, 0);
+
+        feed(&mut tx, READY, 0.5);
+        let report = mixer.pull(&mut out, DT, TARGET);
+        assert_eq!(report.live, 1);
+        assert!(report.fill < READY, "{}", report.fill);
+        assert!(out.iter().all(|&s| s == 0.5), "{out:?}");
+        assert!(stats.is_clean(), "断开期间的溢出被记成了断流");
     }
 
     #[test]

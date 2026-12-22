@@ -399,6 +399,10 @@ fn run<O: OpenSink>(
                 mixer.reserve(worker.pull_buf.len());
                 signal_ready(&mut ready);
 
+                if saw_device_loss {
+                    metrics.record_discard(mixer.start_over());
+                }
+
                 match worker.run(&mut mixer, &metrics, &stop) {
                     Ok(()) => {
                         metrics.set_state(EngineState::Stopped);
@@ -587,7 +591,15 @@ impl<S: AudioSink> Worker<S> {
                 .process(&self.pull_buf[..samples], &mut self.out_buf)?;
 
             let report = self.sink.write(&self.out_buf)?;
-            self.draw(&mix, report.queued_frames);
+            let silent_frames = if mix.live > 0 {
+                report.silent_frames
+            } else {
+                0
+            };
+            if silent_frames > 0 {
+                mixer.catch_up();
+            }
+            self.draw(&mix, report.queued_frames, silent_frames);
 
             if period == 0 {
                 waited_s += self.dt_s;
@@ -605,7 +617,12 @@ impl<S: AudioSink> Worker<S> {
                 metrics.record_discard(mix.discarded);
             }
             if !mix.overdue || mix.limit == RingLimit::Dry {
-                self.ctrl.update(mix.fill as f64, self.dt_s, mix.limit);
+                let limit = if mix.discarded > 0 {
+                    RingLimit::Dry
+                } else {
+                    mix.limit
+                };
+                self.ctrl.update(mix.fill as f64, self.dt_s, limit);
                 self.resampler.set_ratio(self.ctrl.ratio());
             }
 
@@ -626,7 +643,7 @@ impl<S: AudioSink> Worker<S> {
             metrics.publish_device(
                 report.queued_frames,
                 report.thinnest_frames,
-                report.silent_frames > 0,
+                silent_frames > 0,
             );
         }
 
@@ -634,11 +651,14 @@ impl<S: AudioSink> Worker<S> {
         Ok(())
     }
 
-    fn draw(&mut self, mix: &MixReport, queued_frames: usize) {
+    fn draw(&mut self, mix: &MixReport, queued_frames: usize, silent_frames: usize) {
         let rate_hz = f64::from(self.format.sample_rate);
         let read_until_s = mix
             .read_until_s
             .map(|s| s - self.resampler.output_delay() as f64 / rate_hz);
+        if let Some(from_s) = self.played_until_s.filter(|_| silent_frames > 0) {
+            self.wave.push_gap(from_s, silent_frames as f64 / rate_hz);
+        }
         self.played_until_s = read_until_s.or(self.played_until_s.map(|s| s + self.dt_s));
         let Some(until_s) = self.played_until_s else {
             return;
@@ -655,7 +675,7 @@ impl<S: AudioSink> Worker<S> {
         }
         if mix.starving {
             self.starved_at_s.get_or_insert(until_s);
-        } else if mix.live == 0 {
+        } else if mix.live > 0 {
             self.starved_at_s = None;
         }
     }

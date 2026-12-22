@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -167,6 +167,7 @@ pub struct RingProducer {
     channels: usize,
     last_push: Option<Instant>,
     origin_s: Arc<AtomicU64>,
+    rested: Arc<AtomicBool>,
     written: u64,
 }
 
@@ -199,6 +200,10 @@ impl RingProducer {
         }
     }
 
+    pub fn rest(&self) {
+        self.rested.store(true, Ordering::Relaxed);
+    }
+
     pub fn stamp(&self, end_s: f64, rate_hz: f64) {
         let origin_s = end_s - self.written as f64 / rate_hz;
         self.origin_s.store(origin_s.to_bits(), Ordering::Relaxed);
@@ -216,6 +221,7 @@ pub struct RingConsumer {
     channels: usize,
     capacity: usize,
     origin_s: Arc<AtomicU64>,
+    rested: Arc<AtomicBool>,
     read: u64,
 }
 
@@ -262,6 +268,10 @@ impl RingConsumer {
         }
     }
 
+    pub fn take_rest(&self) -> bool {
+        self.rested.swap(false, Ordering::Relaxed)
+    }
+
     pub fn read_until_s(&self, rate_hz: f64) -> f64 {
         f64::from_bits(self.origin_s.load(Ordering::Relaxed)) + self.read as f64 / rate_hz
     }
@@ -291,6 +301,7 @@ pub fn ring(capacity_frames: usize, channels: usize) -> (RingProducer, RingConsu
     let (producer, consumer) = rtrb::RingBuffer::new(capacity);
     let stats = Arc::new(BridgeStats::default());
     let origin_s = Arc::new(AtomicU64::new(0));
+    let rested = Arc::new(AtomicBool::new(false));
 
     (
         RingProducer {
@@ -299,6 +310,7 @@ pub fn ring(capacity_frames: usize, channels: usize) -> (RingProducer, RingConsu
             channels,
             last_push: None,
             origin_s: Arc::clone(&origin_s),
+            rested: Arc::clone(&rested),
             written: 0,
         },
         RingConsumer {
@@ -307,6 +319,7 @@ pub fn ring(capacity_frames: usize, channels: usize) -> (RingProducer, RingConsu
             channels,
             capacity,
             origin_s,
+            rested,
             read: 0,
         },
     )

@@ -250,6 +250,8 @@ struct Rehearsal {
     tx: RingProducer,
     sent: Arc<WaveHistory>,
     late: std::ops::Range<f64>,
+    stall_s: f64,
+    stalled_s: f64,
     writes: usize,
     pushed: usize,
 }
@@ -259,8 +261,9 @@ impl Rehearsal {
     const DEVICE_PERIOD: usize = 441;
     const HOST_BLOCK: usize = 2_048;
     const WRITES: usize = 900;
+    const STALLS_AT: usize = 500;
 
-    fn run(late: std::ops::Range<f64>) -> (Arc<WaveHistory>, Arc<WaveHistory>) {
+    fn run(late: std::ops::Range<f64>, stall_s: f64) -> (Arc<WaveHistory>, Arc<WaveHistory>) {
         let config = EngineConfig {
             target_ms: 97.0,
             max_block_frames: Self::HOST_BLOCK,
@@ -275,6 +278,8 @@ impl Rehearsal {
             tx,
             sent: Arc::clone(&sent),
             late,
+            stall_s,
+            stalled_s: 0.0,
             writes: 0,
             pushed: 0,
         });
@@ -322,8 +327,14 @@ impl AudioSink for Rehearsal {
         if self.writes > Self::WRITES {
             return Err(SinkError::Stream("done".into()));
         }
+        let device_rate = f64::from(Self::DEVICE_RATE);
+        let mut silent_frames = 0;
+        if self.writes == Self::STALLS_AT && self.stall_s > 0.0 {
+            self.stalled_s = self.stall_s;
+            silent_frames = (self.stall_s * device_rate) as usize - self.buffer_frames();
+        }
         let rate = f64::from(RATE);
-        let now_s = (self.writes * Self::DEVICE_PERIOD) as f64 / f64::from(Self::DEVICE_RATE);
+        let now_s = (self.writes * Self::DEVICE_PERIOD) as f64 / device_rate + self.stalled_s;
         while self.pushed as f64 / rate < now_s && !self.late.contains(&now_s) {
             let frames = self.pushed..self.pushed + Self::HOST_BLOCK;
             let block: Vec<f32> = frames
@@ -335,13 +346,16 @@ impl AudioSink for Rehearsal {
             self.tx.push(&block);
             self.tx.stamp(end_s, rate);
         }
-        Ok(WriteReport::default())
+        Ok(WriteReport {
+            silent_frames,
+            ..Default::default()
+        })
     }
 }
 
 #[test]
 fn the_device_wave_lies_on_top_of_the_host_wave() {
-    let (sent, played) = Rehearsal::run(0.0..0.0);
+    let (sent, played) = Rehearsal::run(0.0..0.0, 0.0);
     let high = |wave: &WaveHistory, block| wave.at(block).map(|(_, high)| high);
     let blocks: Vec<_> = (400..3_400)
         .map(|n| (high(&sent, n).unwrap(), high(&played, n).unwrap()))
@@ -353,12 +367,36 @@ fn the_device_wave_lies_on_top_of_the_host_wave() {
 
 #[test]
 fn a_dropout_is_marked_where_it_happened() {
-    let (_, played) = Rehearsal::run(5.0..5.06);
+    let (_, played) = Rehearsal::run(5.0..5.06, 0.0);
     let gaps: Vec<_> = played.gaps().collect();
     assert_eq!(gaps.len(), 1, "{gaps:?}");
     let (start_s, length_s) = gaps[0];
     assert!((4.9..5.05).contains(&start_s), "{gaps:?}");
     assert!((0.01..0.09).contains(&length_s), "{gaps:?}");
+}
+
+#[test]
+fn a_long_host_stall_is_marked_too() {
+    let (_, played) = Rehearsal::run(5.0..5.32, 0.0);
+    let gaps: Vec<_> = played.gaps().collect();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!((4.9..5.05).contains(&gaps[0].0), "{gaps:?}");
+    assert!((0.25..0.45).contains(&gaps[0].1), "{gaps:?}");
+}
+
+#[test]
+fn a_silent_device_is_marked_where_the_sound_was_skipped() {
+    let (_, played) = Rehearsal::run(0.0..0.0, 0.3);
+    let gaps: Vec<_> = played.gaps().collect();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    let (start_s, length_s) = gaps[0];
+    assert!((4.9..5.0).contains(&start_s), "{gaps:?}");
+    assert!((length_s - 0.26).abs() < 0.001, "{gaps:?}");
+
+    let blocks = |from_s: f64, to_s: f64| (from_s * 400.0) as i64..(to_s * 400.0) as i64;
+    let missing = blocks(start_s, start_s + length_s).filter(|n| played.at(*n).is_none());
+    assert!(missing.count() > 80);
+    assert!(blocks(start_s + 0.4, start_s + 1.0).all(|n| played.at(n).is_some()));
 }
 
 #[test]
