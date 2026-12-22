@@ -61,7 +61,16 @@ Get-FileHash .\DeviceOut-Setup-<版本>.exe -Algorithm SHA256
 ## 用法
 
 1. 把 DeviceOut 挂在轨道或总线上
-2. **OUTPUT DEVICE** 选 `CABLE Input`
+2. 点面板左下角的设备名，选 `CABLE Input`
 3. Discord / OBS / 其它语音软件的麦克风选 `CABLE Output`
 
 ![界面](docs/images/editor-zh.png)
+
+蓝色波形是宿主送来的声音，橙色波形是送到输出设备的声音。
+
+- **目标延迟**：从宿主到输出设备的延迟。拖动刻度尺，或点数字直接输入。出现断流时调高
+- **设备缓冲**：输出设备的缓冲大小
+- **模式**：默认共享。独占会绕过 Windows 混音器，其它程序无法同时使用该设备
+- **恢复默认值**：面板右下角的按钮
+
+语言、检查更新、匿名统计和问题反馈都在右上角的设置里。

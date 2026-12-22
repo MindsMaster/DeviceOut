@@ -61,7 +61,16 @@ The result should match the line for that file in `SHA256SUMS.txt`. Letter case 
 ## Usage
 
 1. Insert DeviceOut on a track or the master
-2. Set **OUTPUT DEVICE** to `CABLE Input`
+2. Click the device name at the bottom left of the panel and pick `CABLE Input`
 3. In Discord / OBS / other voice apps, set the microphone to `CABLE Output`
 
 ![editor](docs/images/editor-en.png)
+
+The blue wave is the sound from the host. The orange wave is the sound sent to the output device.
+
+- **Target latency**: the delay from host to output device. Drag the ruler, or click the number to type a value. Raise it if you get dropouts
+- **Device buffer**: the buffer size of the output device
+- **Mode**: shared by default. Exclusive bypasses the Windows mixer, and other programs cannot use the device at the same time
+- **Restore defaults**: the button at the bottom right of the panel
+
+Language, updates, anonymous statistics and feedback are in the settings at the top right.
