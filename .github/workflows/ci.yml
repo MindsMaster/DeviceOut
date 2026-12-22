@@ -53,6 +53,10 @@ jobs:
           $setup = Get-Item packaging\out\DeviceOut-Setup-*.exe
           $zip = Get-Item packaging\out\DeviceOut-*-vst3.zip
           ./packaging/smoke-test.ps1 -Setup $setup.FullName -Zip $zip.FullName -Version ($setup.BaseName -replace '^DeviceOut-Setup-')
+      - name: Installer log
+        if: failure()
+        shell: pwsh
+        run: Get-Content "$env:LOCALAPPDATA\DeviceOut\inno-setup.log" -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v7
         with:
           name: DeviceOut
