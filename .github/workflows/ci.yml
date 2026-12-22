@@ -24,7 +24,6 @@ jobs:
             ~/.cargo/git
             target
           key: check-${{ hashFiles('Cargo.lock') }}
-      - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
       # 警告来自上游 nih_export_vst3 宏
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings -A semicolon-in-expressions-from-non-local-macros
