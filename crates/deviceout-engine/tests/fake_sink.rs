@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -409,6 +409,29 @@ fn a_track_can_join_a_stream_that_is_already_running() {
     let _b = h.pump(0.5);
     assert!(wait_for(&handle, Duration::from_secs(3), |_| h.peak() > 0.8));
     assert_eq!(h.opens.load(Ordering::SeqCst), 1, "加一条轨重开了设备");
+}
+
+#[test]
+fn a_returning_device_plays_again_within_a_second() {
+    const AWAY: Duration = Duration::from_millis(2_100);
+    let h = Harness::new();
+    let _pump = h.pump(0.5);
+    let back = Arc::new(OnceLock::new());
+    let returns = Arc::clone(&back);
+    let handle = h.start(h.opener(2, move |n| {
+        if n == 1 {
+            return Ok(Some((3, || SinkError::DeviceLost("pulled".into()))));
+        }
+        if Instant::now() < *returns.get_or_init(|| Instant::now() + AWAY) {
+            return Err(SinkError::DeviceNotFound("gone".into()));
+        }
+        Ok(None)
+    }));
+    assert!(wait_for(&handle, AWAY * 3, |h| {
+        h.metrics().reconnects() == 1 && h.metrics().state() == EngineState::Running
+    }));
+    let waited = back.get().unwrap().elapsed();
+    assert!(waited < Duration::from_secs(1), "{waited:?}");
 }
 
 #[test]

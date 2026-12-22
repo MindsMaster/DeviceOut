@@ -69,6 +69,7 @@ const SETTLE_TOL_PPM: f64 = 2.0;
 const SETTLE_STABLE_CHECKS: u32 = 3;
 const SETTLE_MIN_S: f64 = 10.0;
 const SETTLE_WARM: f64 = 0.5;
+const RETRY_EVERY: Duration = Duration::from_millis(250);
 
 pub fn ring_capacity_frames(source_rate_hz: f64, ring_ms: f64) -> usize {
     ((source_rate_hz * ring_ms * 1.0e-3).round() as usize).max(2)
@@ -332,13 +333,6 @@ fn validate(config: &EngineConfig) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn backoff_delay(attempt: u32) -> Duration {
-    const BASE_MS: u64 = 250;
-    const CAP_MS: u64 = 5_000;
-    let shift = attempt.saturating_sub(1).min(5);
-    Duration::from_millis((BASE_MS << shift).min(CAP_MS))
-}
-
 fn sleep_interruptible(total: Duration, stop: &AtomicBool) {
     const SLICE: Duration = Duration::from_millis(50);
     let deadline = Instant::now() + total;
@@ -441,7 +435,7 @@ fn run<O: OpenSink>(
 
         if saw_device_loss {
             signal_ready(&mut ready);
-            sleep_interruptible(backoff_delay(attempt), &stop);
+            sleep_interruptible(RETRY_EVERY, &stop);
         }
     }
 
@@ -849,28 +843,6 @@ mod tests {
                 assert_eq!(level.frames as usize, block + period);
             }
         }
-    }
-
-    #[test]
-    fn backoff_grows_then_caps() {
-        let delays: Vec<u64> = (1..=10)
-            .map(|n| backoff_delay(n).as_millis() as u64)
-            .collect();
-
-        assert_eq!(delays[0], 250);
-        for pair in delays.windows(2) {
-            assert!(pair[1] >= pair[0], "退避出现了回退: {delays:?}");
-        }
-        assert!(
-            delays.iter().all(|&d| d <= 5_000),
-            "退避超过了 5 秒上限: {delays:?}"
-        );
-        assert_eq!(*delays.last().unwrap(), 5_000);
-    }
-
-    #[test]
-    fn backoff_handles_zero_attempt() {
-        assert_eq!(backoff_delay(0).as_millis(), 250);
     }
 
     #[test]
