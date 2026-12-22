@@ -38,6 +38,26 @@ Any other loopback driver works the same way. VB is not required.
 
 Run the installer. Restart the host or rescan plugins.
 
+### Install the .vst3 by hand
+
+If you would rather not run an installer, download `DeviceOut-<version>-vst3.zip`:
+
+1. Close the host
+2. Unzip it and put the whole `DeviceOut.vst3` folder in `C:\Program Files\Common Files\VST3`. Without administrator rights, use `%LOCALAPPDATA%\Programs\Common\VST3`
+3. Reopen the host or rescan plugins
+
+Keep a copy in only one of the two places. The zip has no updater, so it does not update itself: get new versions from [Releases](https://github.com/MindsMaster/DeviceOut/releases) and replace the folder. The feedback buttons in the plugin open GitHub Issues instead.
+
+### Check the file hash
+
+Every release from 1.2.1 on includes `SHA256SUMS.txt`. Open PowerShell in the download folder:
+
+```powershell
+Get-FileHash .\DeviceOut-Setup-<version>.exe -Algorithm SHA256
+```
+
+The result should match the line for that file in `SHA256SUMS.txt`. Letter case does not matter.
+
 ## Usage
 
 1. Insert DeviceOut on a track or the master

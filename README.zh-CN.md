@@ -38,6 +38,26 @@ ASIO 下宿主独占音频设备，该总线不会进入 Windows 音频会话，
 
 运行安装程序即可。装完重启宿主软件或重新扫描插件。
 
+### 手动安装 .vst3
+
+不想用安装程序，可以下载 `DeviceOut-<版本>-vst3.zip`：
+
+1. 关闭宿主软件
+2. 解压，把整个 `DeviceOut.vst3` 文件夹放进 `C:\Program Files\Common Files\VST3`。没有管理员权限就放进 `%LOCALAPPDATA%\Programs\Common\VST3`
+3. 重新打开宿主软件，或重新扫描插件
+
+两个位置只放一份。压缩包不带更新器，不会自动更新，新版本要到 [Releases](https://github.com/MindsMaster/DeviceOut/releases) 下载后覆盖。插件里的反馈按钮会改为打开 GitHub Issues。
+
+### 核对文件哈希
+
+从 1.2.1 起，每次发布都会附上 `SHA256SUMS.txt`。在下载目录打开 PowerShell：
+
+```powershell
+Get-FileHash .\DeviceOut-Setup-<版本>.exe -Algorithm SHA256
+```
+
+结果与 `SHA256SUMS.txt` 里对应的一行一致即可，不区分大小写。
+
 ## 用法
 
 1. 把 DeviceOut 挂在轨道或总线上
