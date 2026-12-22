@@ -5,7 +5,9 @@ use nih_plug_egui::egui;
 use windows_sys::core::{w, PCWSTR};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetPropW, IsWindow, RemovePropW, SetPropW, SetWindowsHookExW,
     TranslateMessage, UnhookWindowsHookEx, HC_ACTION, MSG, PM_REMOVE, WH_GETMESSAGE, WM_CHAR,
@@ -13,6 +15,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const CLAIM: PCWSTR = w!("DeviceOut.Keys");
+const EXTENDED: LPARAM = 1 << 24;
+/// 左 Ctrl 的扫描码和松开标志
+const CONTROL_RELEASED: LPARAM = 0xC01D_0001;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Keys {
@@ -114,13 +119,29 @@ unsafe extern "system" fn before_host(code: i32, removed: WPARAM, lparam: LPARAM
         if Keys::of(msg.hwnd).cover(msg) {
             let taken = *msg;
             msg.message = WM_NULL;
-            unsafe {
-                TranslateMessage(&taken);
-                DispatchMessageW(&taken);
-            }
+            unsafe { deliver(&taken) };
         }
     }
     unsafe { CallNextHookEx(null_mut(), code, removed, lparam) }
+}
+
+unsafe fn deliver(msg: &MSG) {
+    unsafe {
+        // AltGr 会带出一个假的左 Ctrl
+        let alt_gr = msg.message == WM_KEYDOWN
+            && msg.wParam == VK_MENU as WPARAM
+            && msg.lParam & EXTENDED != 0;
+        if alt_gr {
+            DispatchMessageW(&MSG {
+                message: WM_KEYUP,
+                wParam: VK_CONTROL as WPARAM,
+                lParam: CONTROL_RELEASED,
+                ..*msg
+            });
+        }
+        TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +310,26 @@ mod tests {
         assert_eq!(shortcuts, [(WM_KEYDOWN, VK_SPACE), (WM_KEYUP, VK_SPACE)]);
         assert!(typed.contains(&(WM_CHAR, VK_ESCAPE)), "{typed:?}");
         assert!(typed.iter().all(|(_, key)| *key == VK_ESCAPE), "{typed:?}");
+    }
+
+    #[test]
+    fn alt_gr_does_not_leave_ctrl_held_in_the_editor() {
+        let stage = Stage::new();
+        let mut claim = Claim::default();
+        claim.update(stage.editor, Keys::All, false);
+        unsafe {
+            PostMessageW(stage.editor, WM_KEYDOWN, VK_CONTROL as WPARAM, 0x1D_0001);
+            PostMessageW(stage.editor, WM_KEYDOWN, VK_MENU as WPARAM, 0x138_0001);
+        }
+        let (typed, _) = stage.run_host();
+        assert_eq!(
+            typed,
+            [
+                (WM_KEYDOWN, VK_CONTROL),
+                (WM_KEYUP, VK_CONTROL),
+                (WM_KEYDOWN, VK_MENU)
+            ]
+        );
     }
 
     #[test]
