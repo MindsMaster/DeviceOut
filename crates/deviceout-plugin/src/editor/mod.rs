@@ -19,6 +19,7 @@ use crate::{
 mod draw;
 mod feedback;
 mod fonts;
+mod keys;
 mod motion;
 mod panel;
 #[cfg(test)]
@@ -29,6 +30,7 @@ mod update;
 mod wave;
 mod window;
 
+use keys::Keys;
 use panel::{Action, Alert, DeviceRow, Link, Panel, Status, View};
 use wave::Track;
 
@@ -122,12 +124,17 @@ pub(crate) fn create(w: Wiring) -> Option<Box<dyn Editor>> {
         EditorUi::default(),
         |ctx, ui| {
             install(ctx);
+            keys::listen(ctx);
             ui.panel.reopen(window::motion_reduced());
             ui.window = window::Window::default();
         },
         move |ctx, _setter, state| {
             if state.window.hidden() {
+                state.window.claim_keys(Keys::Host, false);
                 return;
+            }
+            if state.window.left_for_host() {
+                ctx.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
@@ -135,11 +142,21 @@ pub(crate) fn create(w: Wiring) -> Option<Box<dyn Editor>> {
                     state.window.look_up(ui.painter());
                     body(ui, state, &w, bundle.as_ref());
                 });
-            if let Some(ime) = ctx.output(|o| o.ime) {
+            let editing = ctx.output(|o| o.ime);
+            if let Some(ime) = editing {
                 state
                     .window
                     .place_ime(ime.cursor_rect, ctx.pixels_per_point());
             }
+            let keys = if editing.is_some() {
+                Keys::All
+            } else if state.panel.anything_open() {
+                Keys::Escape
+            } else {
+                Keys::Host
+            };
+            let clicked = ctx.input(|i| i.pointer.any_pressed());
+            state.window.claim_keys(keys, clicked);
         },
     )
 }

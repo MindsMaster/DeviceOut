@@ -210,6 +210,10 @@ impl Panel {
         std::mem::take(&mut self.actions)
     }
 
+    pub(super) fn anything_open(&self) -> bool {
+        self.menu.live().is_some() || self.sheet.live().is_some()
+    }
+
     /// 每次开窗 egui 时间归零
     pub(super) fn reopen(&mut self, reduced_motion: bool) {
         *self = Self {

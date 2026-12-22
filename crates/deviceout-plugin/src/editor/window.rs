@@ -13,12 +13,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION,
 };
 
+use super::keys::{Claim, Keys};
+
 #[derive(Debug, Default)]
-pub(super) struct Window(Arc<AtomicIsize>);
+pub(super) struct Window {
+    handle: Arc<AtomicIsize>,
+    claim: Claim,
+}
 
 impl Window {
     fn handle(&self) -> Option<HWND> {
-        let raw = self.0.load(Ordering::Relaxed);
+        let raw = self.handle.load(Ordering::Relaxed);
         (raw != 0).then_some(raw as HWND)
     }
 
@@ -27,7 +32,7 @@ impl Window {
         if self.handle().is_some() {
             return;
         }
-        let slot = Arc::clone(&self.0);
+        let slot = Arc::clone(&self.handle);
         let callback = egui_glow::CallbackFn::new(move |_, _| {
             let window = unsafe { WindowFromDC(wglGetCurrentDC()) };
             slot.store(window as isize, Ordering::Relaxed);
@@ -42,6 +47,17 @@ impl Window {
         self.handle().is_some_and(|window| unsafe {
             IsWindowVisible(window) == 0 || IsIconic(GetAncestor(window, GA_ROOT)) != 0
         })
+    }
+
+    pub(super) fn claim_keys(&mut self, keys: Keys, clicked: bool) {
+        if let Some(window) = self.handle() {
+            self.claim.update(window, keys, clicked);
+        }
+    }
+
+    pub(super) fn left_for_host(&self) -> bool {
+        self.handle()
+            .is_some_and(|window| self.claim.left_for_host(window))
     }
 
     /// egui-baseview 不处理输入法位置
