@@ -1,7 +1,9 @@
 pub mod clock;
+pub mod level;
 pub mod resample;
 pub mod ring;
 
 pub use clock::{DriftController, DriftTuning, RingLimit};
+pub use level::{level_clock_s, LevelHistory, LevelMeter, LEVEL_BLOCK_S};
 pub use resample::{DriftResampler, ResampleError};
 pub use ring::{ring, BridgeStats, Counters, PullOutcome, PushOutcome, RingConsumer, RingProducer};
