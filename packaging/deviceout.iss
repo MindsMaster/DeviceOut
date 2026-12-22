@@ -43,8 +43,8 @@ SetupMutex={#MyAppName}Setup
 
 OutputDir=out
 OutputBaseFilename={#MyAppName}-Setup-{#MyAppVersion}
-Compression=lzma2/max
-SolidCompression=yes
+Compression=lzma2/normal
+SolidCompression=no
 WizardStyle=modern
 ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
