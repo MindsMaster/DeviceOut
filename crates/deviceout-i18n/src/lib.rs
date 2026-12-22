@@ -291,9 +291,10 @@ mod tests {
     #[test]
     fn every_language_fills_every_placeholder_the_english_table_uses() {
         let en = Lang::En.strings();
-        let templates: [(&str, Field); 7] = [
+        let templates: [(&str, Field); 8] = [
             ("fault_channel_mismatch", |s| s.fault_channel_mismatch),
             ("raise_latency", |s| s.raise_latency),
+            ("raise_device_buffer", |s| s.raise_device_buffer),
             ("mix_format", |s| s.mix_format),
             ("update_ready", |s| s.update_ready),
             ("update_available", |s| s.update_available),

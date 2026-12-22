@@ -51,6 +51,7 @@ pub static STRINGS: Strings = Strings {
     fault_engine: "El motor no pudo iniciarse",
     dropout_detected: "Corte de audio detectado",
     raise_latency: "Aumentar la latencia a {ms} ms",
+    raise_device_buffer: "Aumentar el búfer del dispositivo a {ms} ms",
 
     install: "Instalar",
     check_updates: "Buscar actualizaciones",

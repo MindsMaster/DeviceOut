@@ -50,6 +50,7 @@ pub struct Strings {
     pub fault_engine: &'static str,
     pub dropout_detected: &'static str,
     pub raise_latency: &'static str,
+    pub raise_device_buffer: &'static str,
 
     pub install: &'static str,
     pub check_updates: &'static str,

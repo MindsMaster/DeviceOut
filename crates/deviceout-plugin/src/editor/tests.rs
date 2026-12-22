@@ -119,26 +119,51 @@ fn only_dropouts_that_happen_while_watching_raise_the_alert() {
     let mut dropouts = Dropouts::default();
 
     dropouts.watch(running(1, 5).as_ref(), start);
-    assert!(dropouts.alert_since.is_none());
+    assert!(dropouts.alert.is_none());
     dropouts.watch(running(1, 6).as_ref(), start);
-    assert!(dropouts.alert_since.is_some());
+    assert!(dropouts.alert.is_some());
     dropouts.watch(running(1, 6).as_ref(), start + DROPOUT_SHOWN);
-    assert!(dropouts.alert_since.is_none());
+    assert!(dropouts.alert.is_none());
 
     dropouts.watch(running(2, 0).as_ref(), start + DROPOUT_SHOWN);
-    assert!(dropouts.alert_since.is_none());
+    assert!(dropouts.alert.is_none());
     dropouts.watch(running(2, 1).as_ref(), start + DROPOUT_SHOWN);
-    assert!(dropouts.alert_since.is_some());
+    assert!(dropouts.alert.is_some());
+}
+
+#[test]
+fn the_alert_offers_what_helps_against_its_cause() {
+    let engine = EngineController::default();
+    let running = |host, device, overruns| Snapshot {
+        device_starvations: device,
+        overruns,
+        ..snapshot_with(1, EngineState::Running, host)
+    };
+    let mut state = EditorUi::default();
+    let mut offered = |snap: Snapshot| {
+        state.dropouts.watch(Some(&snap), Instant::now());
+        let shown = alert(&state, Some(&snap), &engine);
+        state.dropouts.alert = None;
+        shown.map(|a| a.action.map(|(_, action)| action))
+    };
+    assert_eq!(offered(running(0, 0, 0)), None);
+    assert_eq!(offered(running(0, 0, 9)), None);
+    let raise = panel::raise_latency(t(), engine.target_ms(), MAX_TARGET_MS);
+    assert_eq!(offered(running(1, 0, 9)), Some(raise.map(|r| r.1)));
+    engine.request_queue_periods(2);
+    assert_eq!(offered(running(1, 1, 9)), Some(Some(Action::Queue(3))));
+    engine.request_queue_periods(4);
+    assert_eq!(offered(running(1, 2, 9)), Some(None));
 }
 
 #[test]
 fn a_fault_outranks_a_notice_and_a_notice_outranks_a_dropout() {
-    let mut state = EditorUi::default();
+    let (mut state, engine) = (EditorUi::default(), EngineController::default());
     let running = snapshot_with(1, EngineState::Running, 0);
-    assert_eq!(alert(&state, Some(&running), 200), None);
+    assert_eq!(alert(&state, Some(&running), &engine), None);
 
-    state.dropouts.alert_since = Some(Instant::now());
-    let shown = |state: &EditorUi, snap: &Snapshot| alert(state, Some(snap), 200).unwrap().text;
+    state.dropouts.alert = Some((Late::Host, Instant::now()));
+    let shown = |state: &EditorUi, snap: &Snapshot| alert(state, Some(snap), &engine).unwrap().text;
     assert_eq!(shown(&state, &running), t().dropout_detected);
 
     state.notice = Some((draw::AMBER, "refused".into()));

@@ -51,6 +51,7 @@ pub static STRINGS: Strings = Strings {
     fault_engine: "Движок не удалось запустить",
     dropout_detected: "Обнаружен обрыв звука",
     raise_latency: "Увеличить задержку до {ms} ms",
+    raise_device_buffer: "Увеличить буфер устройства до {ms} ms",
 
     install: "Установить",
     check_updates: "Проверить обновления",

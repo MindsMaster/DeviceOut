@@ -51,6 +51,7 @@ pub static STRINGS: Strings = Strings {
     fault_engine: "엔진을 시작할 수 없습니다",
     dropout_detected: "오디오 끊김 감지됨",
     raise_latency: "지연 시간을 {ms} ms로 변경",
+    raise_device_buffer: "장치 버퍼를 {ms} ms로 변경",
 
     install: "설치",
     check_updates: "업데이트 확인",

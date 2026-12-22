@@ -51,6 +51,7 @@ pub static STRINGS: Strings = Strings {
     fault_engine: "エンジンを起動できません",
     dropout_detected: "音切れを検出しました",
     raise_latency: "レイテンシーを {ms} ms に変更",
+    raise_device_buffer: "デバイスバッファを {ms} ms に変更",
 
     install: "インストール",
     check_updates: "更新を確認",

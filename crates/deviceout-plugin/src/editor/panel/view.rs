@@ -130,8 +130,8 @@ impl View<'_> {
         low * (high / low).powf(p.clamp(0.0, 1.0))
     }
 
-    pub(super) fn queue_ms(&self, periods: u32) -> String {
-        format!("{:.0} ms", f64::from(periods) * self.period_ms)
+    pub(super) fn queue_text(&self, periods: u32) -> String {
+        format!("{} ms", queue_ms(periods, self.period_ms))
     }
 
     pub(super) fn mode(&self, exclusive: bool) -> &'static str {
@@ -141,6 +141,22 @@ impl View<'_> {
             self.t.mode_shared
         }
     }
+}
+
+fn queue_ms(periods: u32, period_ms: f64) -> u32 {
+    (f64::from(periods) * period_ms).round() as u32
+}
+
+pub(in crate::editor) fn raise_device_buffer(
+    t: &Strings,
+    periods: u32,
+    steps: &[u32],
+    period_ms: f64,
+) -> Option<(String, Action)> {
+    let raised = *steps.iter().find(|step| **step > periods)?;
+    let ms = queue_ms(raised, period_ms).to_string();
+    let text = fill(t.raise_device_buffer, &[("ms", &ms)]);
+    Some((text, Action::Queue(raised)))
 }
 
 pub(in crate::editor) fn raise_latency(

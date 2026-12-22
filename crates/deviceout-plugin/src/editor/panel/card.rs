@@ -303,7 +303,7 @@ impl Panel {
 
     fn chips(&mut self, ui: &mut Ui, view: &View<'_>) {
         let ctx = ui.ctx().clone();
-        let buffer = view.queue_ms(view.queue_periods);
+        let buffer = view.queue_text(view.queue_periods);
         let mode = view.mode(view.exclusive);
         let mut plain = [
             (

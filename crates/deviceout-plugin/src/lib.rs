@@ -189,6 +189,18 @@ impl Plugin for DeviceOut {
         true
     }
 
+    fn reset(&mut self) {
+        if let Some(producer) = self
+            .engine
+            .producer()
+            .try_lock()
+            .as_deref()
+            .and_then(Option::as_ref)
+        {
+            producer.rest();
+        }
+    }
+
     fn process(
         &mut self,
         buffer: &mut Buffer,

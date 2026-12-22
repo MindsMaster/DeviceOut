@@ -278,8 +278,10 @@ fn check_every_scene(lang: Lang) {
         stage.device = "S82";
 
         let raise = raise_latency(t, 800, 1_000);
+        let widen = raise_device_buffer(t, 3, &[1, 2, 3, 4], 10.0);
         for (text, action) in [
             (t.dropout_detected, raise),
+            (t.dropout_detected, widen),
             (t.fault_device_not_found, None),
             (t.exclusive_not_allowed, None),
             (t.exclusive_bad_format, None),

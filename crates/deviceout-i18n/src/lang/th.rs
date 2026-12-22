@@ -51,6 +51,7 @@ pub static STRINGS: Strings = Strings {
     fault_engine: "เอนจินเริ่มทำงานไม่ได้",
     dropout_detected: "ตรวจพบเสียงขาดหาย",
     raise_latency: "เพิ่มเวลาหน่วงเป็น {ms} ms",
+    raise_device_buffer: "เพิ่มบัฟเฟอร์อุปกรณ์เป็น {ms} ms",
 
     install: "ติดตั้ง",
     check_updates: "ตรวจหาอัปเดต",

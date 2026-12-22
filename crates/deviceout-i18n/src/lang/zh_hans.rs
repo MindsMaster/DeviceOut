@@ -51,6 +51,7 @@ pub static STRINGS: Strings = Strings {
     fault_engine: "引擎无法启动",
     dropout_detected: "检测到音频断流",
     raise_latency: "延迟增至 {ms} ms",
+    raise_device_buffer: "设备缓冲增至 {ms} ms",
 
     install: "安装",
     check_updates: "检查更新",

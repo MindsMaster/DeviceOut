@@ -303,7 +303,13 @@ impl Menu {
             MenuKind::Buffer => view
                 .queue_steps
                 .iter()
-                .map(|&n| row(view.queue_ms(n), n == view.queue_periods, Action::Queue(n)))
+                .map(|&n| {
+                    row(
+                        view.queue_text(n),
+                        n == view.queue_periods,
+                        Action::Queue(n),
+                    )
+                })
                 .collect(),
             MenuKind::Mode => [false, true]
                 .map(|on| {

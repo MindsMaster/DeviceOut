@@ -92,29 +92,36 @@ struct EditorUi {
     lag_s: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    Host,
+    Device,
+}
+
 #[derive(Debug, Default)]
 struct Dropouts {
-    seen: Option<(usize, u64)>,
-    alert_since: Option<Instant>,
+    seen: Option<(usize, u64, u64)>,
+    alert: Option<(Late, Instant)>,
 }
 
 impl Dropouts {
     fn watch(&mut self, snap: Option<&Snapshot>, now: Instant) {
         if let Some(s) = snap {
-            let count = s.underruns + s.overruns;
-            let known = match self.seen {
-                Some((stream, count)) if stream == s.stream => count,
-                Some(_) => 0,
-                None => count,
+            let (host, device) = match self.seen {
+                Some((stream, host, device)) if stream == s.stream => (host, device),
+                Some(_) => (0, 0),
+                None => (s.underruns, s.device_starvations),
             };
-            if count > known {
-                self.alert_since = Some(now);
+            if s.device_starvations > device {
+                self.alert = Some((Late::Device, now));
+            } else if s.underruns > host {
+                self.alert = Some((Late::Host, now));
             }
-            self.seen = Some((s.stream, count));
+            self.seen = Some((s.stream, s.underruns, s.device_starvations));
         }
-        self.alert_since = self
-            .alert_since
-            .filter(|since| now.duration_since(*since) < DROPOUT_SHOWN);
+        self.alert = self
+            .alert
+            .filter(|(_, since)| now.duration_since(*since) < DROPOUT_SHOWN);
     }
 }
 
@@ -233,7 +240,7 @@ fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&Pat
         queue_periods: w.engine.queue_periods(),
         queue_steps: QUEUE_PERIOD_STEPS,
         exclusive: w.engine.exclusive(),
-        alert: alert(state, snap.as_ref(), latency_ms),
+        alert: alert(state, snap.as_ref(), &w.engine),
         format: device.map_or_else(|| "\u{2014}".into(), |d| mix_format_text(&d.mix_format)),
         telemetry: deviceout_update::telemetry::is_enabled(),
         update: state.update.row(t()),
@@ -303,7 +310,7 @@ fn apply(
             *w.params.exclusive.write() = false;
         }
         Action::DismissAlert => {
-            if state.notice.take().is_some() || state.dropouts.alert_since.take().is_some() {
+            if state.notice.take().is_some() || state.dropouts.alert.take().is_some() {
                 return;
             }
             state.dismissed_update = state.update.installable().map(Into::into);
@@ -370,7 +377,7 @@ fn status(snap: Option<&Snapshot>, quiet: impl FnOnce() -> bool) -> Status {
     }
 }
 
-fn alert(state: &EditorUi, snap: Option<&Snapshot>, latency_ms: u32) -> Option<Alert> {
+fn alert(state: &EditorUi, snap: Option<&Snapshot>, engine: &EngineController) -> Option<Alert> {
     let t = t();
     if let Some(s) = snap {
         if let Some(fault) = &s.error {
@@ -395,11 +402,19 @@ fn alert(state: &EditorUi, snap: Option<&Snapshot>, latency_ms: u32) -> Option<A
             dismiss: true,
         });
     }
-    if state.dropouts.alert_since.is_some() {
+    if let Some((late, _)) = state.dropouts.alert {
         return Some(Alert {
             tone: draw::AMBER,
             text: t.dropout_detected.into(),
-            action: panel::raise_latency(t, latency_ms, MAX_TARGET_MS),
+            action: match late {
+                Late::Host => panel::raise_latency(t, engine.target_ms(), MAX_TARGET_MS),
+                Late::Device => panel::raise_device_buffer(
+                    t,
+                    engine.queue_periods(),
+                    QUEUE_PERIOD_STEPS,
+                    device_period_ms(snap),
+                ),
+            },
             dismiss: true,
         });
     }
