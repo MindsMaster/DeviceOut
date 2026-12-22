@@ -179,6 +179,9 @@ impl Device {
 
     fn restart(&self, wiring: &mut Wiring) {
         if let Some(mut engine) = wiring.engine.take() {
+            if let Some(ppm) = engine.metrics().clean_drift_ppm() {
+                wiring.config.initial_drift_ppm = ppm;
+            }
             engine.stop();
         }
         wiring.config.device_id = self.id.clone();

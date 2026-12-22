@@ -348,7 +348,7 @@ fn signal_ready(ready: &mut Option<mpsc::Sender<()>>) {
 }
 
 fn run<O: OpenSink>(
-    config: EngineConfig,
+    mut config: EngineConfig,
     mut open: O,
     sources: Arc<SourceBus>,
     metrics: Arc<EngineMetrics>,
@@ -399,6 +399,9 @@ fn run<O: OpenSink>(
                         return;
                     }
                     Err(e) if e.is_recoverable() => {
+                        if let Some(ppm) = metrics.clean_drift_ppm() {
+                            config.initial_drift_ppm = ppm;
+                        }
                         metrics.set_reconnecting(e.fault());
                         saw_device_loss = true;
                     }

@@ -377,6 +377,11 @@ impl EngineMetrics {
         self.is_settled().then(|| self.drift_ppm())
     }
 
+    pub fn clean_drift_ppm(&self) -> Option<f64> {
+        let clean = self.stats.is_clean() && self.device_starvations() == 0;
+        self.drift_ppm_settled().filter(|_| clean)
+    }
+
     pub fn ratio(&self) -> f64 {
         load_f64(&self.ratio)
     }
