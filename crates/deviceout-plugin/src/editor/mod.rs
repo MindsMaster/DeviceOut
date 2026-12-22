@@ -284,9 +284,9 @@ fn apply(
             *w.params.exclusive.write() = on;
         }
         Action::RestoreDefaults => {
-            *w.params.queue_periods.write() = w.engine.request_queue_periods(DEFAULT_QUEUE_PERIODS);
-            *w.params.target_ms.write() = w.engine.request_target_ms(DEFAULT_TARGET_MS);
-            w.engine.request_exclusive(false);
+            w.engine.restore_defaults();
+            *w.params.queue_periods.write() = DEFAULT_QUEUE_PERIODS;
+            *w.params.target_ms.write() = DEFAULT_TARGET_MS;
             *w.params.exclusive.write() = false;
         }
         Action::DismissAlert => {
@@ -327,9 +327,8 @@ fn apply(
 }
 
 fn keep_above_floor(w: &Wiring) {
-    let wanted = w.engine.target_ms();
-    if wanted < w.engine.target_floor_ms() {
-        *w.params.target_ms.write() = w.engine.request_target_ms(wanted);
+    if let Some(ms) = w.engine.raise_target_to_floor() {
+        *w.params.target_ms.write() = ms;
     }
 }
 

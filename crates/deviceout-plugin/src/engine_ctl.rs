@@ -340,6 +340,33 @@ impl EngineController {
         ms
     }
 
+    /// 引擎实际延迟本就不低于下限 无需重启
+    pub(crate) fn raise_target_to_floor(&self) -> Option<u32> {
+        let ms = clamp_target_ms(self.target_ms(), self.target_floor_ms());
+        if ms == self.target_ms() {
+            return None;
+        }
+        self.target_ms.store(ms, Ordering::Relaxed);
+        if let Some(device) = self.device.read().as_ref() {
+            device.target_ms.store(ms, Ordering::Relaxed);
+        }
+        Some(ms)
+    }
+
+    pub(crate) fn restore_defaults(&self) {
+        self.target_ms.store(DEFAULT_TARGET_MS, Ordering::Relaxed);
+        self.queue_periods
+            .store(DEFAULT_QUEUE_PERIODS, Ordering::Relaxed);
+        self.exclusive.store(false, Ordering::Relaxed);
+        self.retune("deviceout-defaults", |device| {
+            device.target_ms.store(DEFAULT_TARGET_MS, Ordering::Relaxed);
+            device
+                .queue_periods
+                .store(DEFAULT_QUEUE_PERIODS, Ordering::Relaxed);
+            device.exclusive.store(false, Ordering::Relaxed);
+        });
+    }
+
     pub(crate) fn request_queue_periods(&self, periods: u32) -> u32 {
         let periods = clamp_queue_periods(periods);
         if periods == self.queue_periods() {
@@ -459,7 +486,14 @@ mod tests {
         }
     }
 
+    static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn starts(device_id: &str) -> usize {
+        STARTED.lock().iter().filter(|id| *id == device_id).count()
+    }
+
     fn fake_start(bus: Arc<SourceBus>, config: EngineConfig) -> EngineHandle {
+        STARTED.lock().push(config.device_id.clone());
         if config.device_id.starts_with("slow") {
             std::thread::sleep(SLOW_OPEN);
         }
@@ -467,13 +501,17 @@ mod tests {
     }
 
     fn running_on(device_id: &str) -> Arc<EngineController> {
+        running_at(device_id, DEFAULT_TARGET_MS)
+    }
+
+    fn running_at(device_id: &str, target_ms: u32) -> Arc<EngineController> {
         let ctl = Arc::new(EngineController::new(fake_start));
         let config = EngineConfig {
             device_id: device_id.into(),
             prime_timeout_s: 0.05,
             ..EngineConfig::default()
         };
-        ctl.initialize(config, DEFAULT_TARGET_MS, 44);
+        ctl.initialize(config, target_ms, 44);
         ctl
     }
 
@@ -531,6 +569,35 @@ mod tests {
 
         std::thread::sleep(SLOW_OPEN * 4);
         assert_eq!(engine_target_ms(&ctl), f64::from(DEFAULT_TARGET_MS));
+    }
+
+    #[test]
+    fn restoring_the_defaults_starts_the_engine_once() {
+        let ctl = running_on("defaults");
+        ctl.request_queue_periods(2);
+        ctl.request_target_ms(200);
+        ctl.request_exclusive(true);
+        assert!(eventually(|| starts("defaults") == 4));
+
+        ctl.restore_defaults();
+        assert_eq!(ctl.target_ms(), DEFAULT_TARGET_MS);
+        assert_eq!(ctl.queue_periods(), DEFAULT_QUEUE_PERIODS);
+        assert!(!ctl.exclusive());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(starts("defaults"), 5);
+        assert_eq!(engine_target_ms(&ctl), f64::from(DEFAULT_TARGET_MS));
+    }
+
+    #[test]
+    fn a_floor_found_after_opening_does_not_start_the_engine_again() {
+        let ctl = running_at("floor", 50);
+        let floor = ctl.target_floor_ms();
+        assert!(floor > 50, "{floor}");
+        assert_eq!(ctl.raise_target_to_floor(), Some(floor));
+        assert_eq!(ctl.target_ms(), floor);
+        assert_eq!(ctl.raise_target_to_floor(), None);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(starts("floor"), 1);
     }
 
     #[test]
