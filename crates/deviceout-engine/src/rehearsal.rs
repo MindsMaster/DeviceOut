@@ -177,7 +177,7 @@ fn play(script: Script) -> Outcome {
         log: Arc::clone(&log),
     };
     let mut worker = Worker::new(sink, &config, &metrics).unwrap();
-    let mut mixer = Mixer::new(bus, Arc::clone(metrics.stats()), 2);
+    let mut mixer = Mixer::new(bus, Arc::clone(metrics.stats()), 2, RATE);
     mixer.reserve(config.max_block_frames.max(PERIOD) * 4);
     worker.run(&mut mixer, &metrics, &stop).unwrap();
 

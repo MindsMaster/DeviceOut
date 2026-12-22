@@ -7,7 +7,7 @@ use crate::editor::motion::follow;
 
 use super::controls::group;
 use super::menu::MenuKind;
-use super::{icon, rect, Action, Draft, Drag, Panel, View, CHIPS_LEFT, CHIPS_RIGHT};
+use super::{icon, rect, Action, Draft, Panel, View, CHIPS_LEFT, CHIPS_RIGHT};
 
 const CARD: Rect = rect(50.0, 312.0, 660.0, 148.0);
 const MAIN: Rect = rect(50.0, 312.0, 660.0, 96.0);
@@ -62,8 +62,8 @@ impl Panel {
     }
 
     pub(super) fn settle_draft(&mut self, ui: &Ui) {
-        if self.drag.is_some() && !ui.input(|i| i.pointer.primary_down()) {
-            self.drag = None;
+        if self.dragging && !ui.input(|i| i.pointer.primary_down()) {
+            self.dragging = false;
             if let Some(draft) = &mut self.draft {
                 draft.due_s = Some(self.clock.now_s + COMMIT_AFTER_S);
             }
@@ -211,18 +211,17 @@ impl Panel {
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let at = |x: f32| view.at_place((x - RULER.left()) / RULER.width());
 
-        if response.is_pointer_button_down_on() && self.drag.is_none() {
-            self.drag = Some(Drag::Ruler);
+        if response.is_pointer_button_down_on() && !self.dragging {
+            self.dragging = true;
             response.request_focus();
         }
-        let dragging = matches!(self.drag, Some(Drag::Ruler));
-        if let (true, Some(at_pointer)) = (dragging, pointer) {
+        if let (true, Some(at_pointer)) = (self.dragging, pointer) {
             if ui.input(|i| i.pointer.primary_down()) {
                 self.nudge(view, at(at_pointer.x), None);
             }
         }
         if response.double_clicked() {
-            self.drag = None;
+            self.dragging = false;
             self.go_to(view, view.default_ms);
         }
         if response.has_focus() {
@@ -248,7 +247,7 @@ impl Panel {
                 self.nudge(view, self.goal(view) as f32 + steps * step, Some(due));
             }
         }
-        if response.hovered() || dragging {
+        if response.hovered() || self.dragging {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             if let Some(at) = pointer {
                 self.ruler_x = at.x;
@@ -256,12 +255,12 @@ impl Panel {
         }
         follow(
             &mut self.ruler_near,
-            f32::from(response.hovered() || dragging),
+            f32::from(response.hovered() || self.dragging),
             self.clock,
             60.0,
         );
         self.focus_ring(ui, &response, 6.0);
-        if self.drag.is_none() {
+        if !self.dragging {
             self.explain(&response, view.t.hint_latency);
         }
 

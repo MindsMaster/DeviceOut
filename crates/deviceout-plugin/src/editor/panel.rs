@@ -5,7 +5,7 @@ use deviceout_update::outbox::FeedbackKind;
 use nih_plug_egui::egui::{self, pos2, vec2, Key, Rect, Ui};
 
 use super::draw;
-use super::motion::{follow, Clock, Entrance, Layer, Pose, Tween};
+use super::motion::{Clock, Entrance, Layer, Pose, Tween};
 
 mod card;
 mod controls;
@@ -16,13 +16,11 @@ mod view;
 
 use menu::{Menu, MenuKind};
 use sheet::Page;
-use stage::DEVICE_SWAP_S;
 pub(super) use view::*;
 
 pub(super) const WINDOW: egui::Vec2 = vec2(760.0, 480.0);
 const CHIPS_LEFT: f32 = 62.0;
 const CHIPS_RIGHT: f32 = 698.0;
-const WIDE_ABOVE_MS: f32 = 640.0;
 const SWAP_MS: f32 = 160.0;
 
 const MENU: Entrance = Entrance {
@@ -90,12 +88,6 @@ struct Tip {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Drag {
-    Ruler,
-    Link { from_x: f32, from_ms: f32 },
-}
-
-#[derive(Debug, Clone, Copy)]
 struct Draft {
     ms: u32,
     due_s: Option<f64>,
@@ -125,17 +117,11 @@ pub(super) struct Panel {
     shown_ms: f32,
     glide: Option<(f64, f32, u32)>,
     draft: Option<Draft>,
-    drag: Option<Drag>,
+    dragging: bool,
     editing: Option<String>,
     select_all: bool,
-    lively: f32,
-    px_per_ms: f32,
-    connected: f32,
     ruler_near: f32,
     ruler_x: f32,
-    link_near: f32,
-    device: (String, String),
-    device_swap: Option<(f64, String)>,
     switch: Tween<f32>,
     tab: Option<Tween<[f32; 2]>>,
     kind: FeedbackKind,
@@ -169,17 +155,11 @@ impl Default for Panel {
             shown_ms: 0.0,
             glide: None,
             draft: None,
-            drag: None,
+            dragging: false,
             editing: None,
             select_all: false,
-            lively: 1.0,
-            px_per_ms: 0.5,
-            connected: 1.0,
             ruler_near: 0.0,
             ruler_x: 0.0,
-            link_near: 0.0,
-            device: Default::default(),
-            device_swap: None,
             switch: Tween::still(0.0),
             tab: None,
             kind: FeedbackKind::Bug,
@@ -195,8 +175,7 @@ impl Panel {
         self.tick(ui, view);
 
         ui.painter().rect_filled(ui.max_rect(), 0.0, draw::BG);
-        self.wave(ui, view);
-        self.link(ui, view);
+        view.sound.paint(ui);
         self.header(ui, view);
         self.strip(ui, view);
         self.asleep = false;
@@ -240,37 +219,11 @@ impl Panel {
             }
         });
 
-        let lively = if view.status == Status::NoSignal {
-            0.03
-        } else {
-            1.0
-        };
-        let px_per_ms = if self.goal(view) as f32 > WIDE_ABOVE_MS {
-            0.32
-        } else {
-            0.5
-        };
-        let connected = f32::from(view.status.connected());
         if !self.seen {
             self.seen = true;
             self.shown_ms = view.latency_ms as f32;
-            self.device = (view.device_id.clone(), view.device.clone());
             self.switch = Tween::still(f32::from(view.telemetry));
-            (self.lively, self.px_per_ms, self.connected) = (lively, px_per_ms, connected);
         }
-        follow(&mut self.lively, lively, clock, 250.0);
-        follow(&mut self.px_per_ms, px_per_ms, clock, 130.0);
-        follow(&mut self.connected, connected, clock, 160.0);
-
-        if self.device.0 != view.device_id {
-            self.device_swap = Some((now_s, std::mem::take(&mut self.device.1)));
-        }
-        self.device = (view.device_id.clone(), view.device.clone());
-        self.device_swap = self
-            .device_swap
-            .take()
-            .filter(|(start, _)| now_s - start < DEVICE_SWAP_S && !clock.reduced);
-
         self.glide(view);
         match &view.alert {
             Some(alert) => self

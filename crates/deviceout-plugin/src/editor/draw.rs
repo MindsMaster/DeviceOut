@@ -3,7 +3,7 @@ use std::sync::Arc;
 use nih_plug_egui::egui::{
     self,
     emath::TSTransform,
-    epaint::{Mesh, RectShape, Shadow, Vertex, WHITE_UV},
+    epaint::{RectShape, Shadow},
     pos2, vec2, Align2, Color32, CornerRadius, Galley, ImageSource, Painter, Pos2, Rect, Stroke,
     StrokeKind,
 };
@@ -29,7 +29,6 @@ pub(super) const ORANGE: Color32 = Color32::from_rgb(255, 138, 92);
 const LETTER_SPACING: f32 = -0.078;
 /// 网页会取整字体上下沿
 const BASELINE_LIFT: f32 = 0.2;
-const FEATHER_PX: f32 = 1.0;
 /// CSS 模糊半径换算成线性过渡
 const BLUR_TO_RAMP: f32 = 1.25;
 
@@ -41,12 +40,6 @@ pub(super) fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color32 {
 
 pub(super) fn white(a: f32) -> Color32 {
     rgba(255.0, 255.0, 255.0, a)
-}
-
-/// alpha 为 0 时 egui_glow 按相加混合
-pub(super) fn glow([r, g, b]: [f32; 3], a: f32) -> Color32 {
-    let c = |v: f32| (v * a).round().clamp(0.0, 255.0) as u8;
-    Color32::from_rgba_premultiplied(c(r), c(g), c(b), 0)
 }
 
 pub(super) fn blend(from: Color32, to: Color32, t: f32) -> Color32 {
@@ -276,66 +269,4 @@ pub(super) fn about(rect: Rect, origin: Align2, scale: f32, shift: f32) -> TSTra
 
 pub(super) fn about_point(origin: Pos2, scale: f32, shift: f32) -> TSTransform {
     TSTransform::new(origin.to_vec2() * (1.0 - scale) + vec2(0.0, shift), scale)
-}
-
-pub(super) struct RibbonPoint {
-    pub at: Pos2,
-    pub color: Color32,
-}
-
-pub(super) fn ribbon(mesh: &mut Mesh, points: &[RibbonPoint], width: f32, ppp: f32) {
-    let feather = FEATHER_PX / ppp;
-    let core = ((width - feather) / 2.0).max(0.0);
-    let edge = (width + feather) / 2.0;
-    let gain = (width / feather).min(1.0);
-    let base = mesh.vertices.len() as u32;
-    for (i, point) in points.iter().enumerate() {
-        let before = points[i.saturating_sub(1)].at;
-        let after = points[(i + 1).min(points.len() - 1)].at;
-        let normal = (after - before).normalized().rot90();
-        let color = point.color.gamma_multiply(gain);
-        for (offset, color) in [
-            (-edge, Color32::TRANSPARENT),
-            (-core, color),
-            (core, color),
-            (edge, Color32::TRANSPARENT),
-        ] {
-            mesh.vertices.push(Vertex {
-                pos: point.at + normal * offset,
-                uv: WHITE_UV,
-                color,
-            });
-        }
-    }
-    for i in 0..points.len().saturating_sub(1) as u32 {
-        for lane in 0..3 {
-            let a = base + i * 4 + lane;
-            mesh.add_triangle(a, a + 1, a + 4);
-            mesh.add_triangle(a + 1, a + 4, a + 5);
-        }
-    }
-}
-
-pub(super) fn ellipse_glow(center: Pos2, radius: egui::Vec2, color: Color32) -> Mesh {
-    const SIDES: u32 = 96;
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(center, color);
-    for i in 0..SIDES {
-        let (sin, cos) = (std::f32::consts::TAU * i as f32 / SIDES as f32).sin_cos();
-        let rim = center + vec2(cos * radius.x, sin * radius.y);
-        mesh.colored_vertex(rim, Color32::TRANSPARENT);
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % SIDES);
-    }
-    mesh
-}
-
-pub(super) fn fading_line(top: Pos2, bottom_y: f32, width: f32, color: Color32) -> Mesh {
-    let mut mesh = Mesh::default();
-    for (y, color) in [(top.y, color), (bottom_y, Color32::TRANSPARENT)] {
-        mesh.colored_vertex(pos2(top.x - width / 2.0, y), color);
-        mesh.colored_vertex(pos2(top.x + width / 2.0, y), color);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 2, 3);
-    mesh
 }

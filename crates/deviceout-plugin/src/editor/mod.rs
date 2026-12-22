@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, egui};
 
-use deviceout_core::{level_clock_s, LevelHistory, LEVEL_BLOCK_S};
+use deviceout_core::{level_clock_s, LevelHistory, WaveHistory, LEVEL_BLOCK_S, WAVE_BLOCK_S};
 use deviceout_engine::{EngineState, Fault, FaultKind, ASSUMED_PERIOD_MS};
 use deviceout_i18n::{fill, t, Strings};
 use deviceout_sink::{DeviceInfo, RefusalKind, SampleFormat, StreamFormat};
@@ -32,7 +32,7 @@ mod window;
 
 use keys::Keys;
 use panel::{Action, Alert, DeviceRow, Link, Panel, Status, View};
-use wave::Track;
+use wave::Sound;
 
 const REPO_URL: &str = "https://github.com/MindsMaster/DeviceOut";
 const AUTHOR_EMAIL: &str = "an5w1r@163.com";
@@ -43,14 +43,17 @@ const QQ_GROUP_URL: &str = "https://qun.qq.com/universal-share/share?ac=1&authKe
 const DROPOUT_SHOWN: Duration = Duration::from_secs(30);
 const QUIET_LEVEL: f32 = 0.01;
 const QUIET_S: f64 = 2.0;
-const ORIGIN_FOLLOW: f64 = 0.05;
-const ORIGIN_JUMP_S: f64 = 0.1;
+const LAG_FOLLOW: f64 = 0.05;
+const LAG_JUMP_S: f64 = 0.1;
+/// 宿主成块送来 最新一块先保持
+const HELD_BLOCKS: i64 = 10;
 
 pub(crate) struct Wiring {
     pub params: Arc<DeviceOutParams>,
     pub engine: Arc<EngineController>,
     pub devices: Arc<Devices>,
     pub levels: Arc<LevelHistory>,
+    pub wave: Arc<WaveHistory>,
 }
 
 struct Snapshot {
@@ -86,7 +89,7 @@ struct EditorUi {
     dropouts: Dropouts,
     notice: Option<(egui::Color32, String)>,
     dismissed_update: Option<String>,
-    origins: [Option<f64>; 2],
+    lag_s: f64,
 }
 
 #[derive(Debug, Default)]
@@ -185,18 +188,25 @@ fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&Pat
         state.feedback.note.clear();
     }
 
-    let device_levels = w.engine.device_levels();
     let now_s = level_clock_s();
-    let histories = [Some(&w.levels), device_levels.as_ref()];
-    for (origin, history) in state.origins.iter_mut().zip(histories) {
-        *origin = history.map(|h| follow_origin(*origin, h.origin_s()));
+    let played = w.engine.played();
+    if let Some(p) = played.last() {
+        state.lag_s = follow_lag(state.lag_s, p.wave.lag_s());
     }
-    let origins = state.origins;
-    let level = |track: usize, ago_s: f64| {
-        let (Some(history), Some(origin)) = (histories[track], origins[track]) else {
-            return 0.0;
-        };
-        history.at((now_s - ago_s - origin) / LEVEL_BLOCK_S)
+    let host_level = |ago_s| {
+        let position = (now_s - ago_s - w.levels.origin_s()) / LEVEL_BLOCK_S;
+        w.levels.at(position)
+    };
+    let host_block = |block| {
+        let newest = w.wave.newest();
+        let held = (newest..newest.saturating_add(HELD_BLOCKS)).contains(&block);
+        let shown = if held { newest } else { block };
+        Some(w.wave.at(shown).unwrap_or_default())
+    };
+    let played_block = |block| {
+        let at_s = block as f64 * WAVE_BLOCK_S;
+        let p = played.iter().find(|p| p.during_s.contains(&at_s))?;
+        p.wave.at(block)
     };
 
     let devices = w.devices.read();
@@ -208,7 +218,7 @@ fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&Pat
         t: t(),
         preference: deviceout_i18n::preference(),
         lang: deviceout_i18n::current(),
-        status: status(snap.as_ref(), || is_quiet(|ago_s| level(0, ago_s))),
+        status: status(snap.as_ref(), || is_quiet(host_level)),
         device: match device {
             Some(d) => split_name(&d.name).0.to_string(),
             None if device_id.is_empty() => t().no_device.into(),
@@ -230,9 +240,15 @@ fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&Pat
         feedback_in_app: state.update.has_updater(),
         feedback_note: state.feedback.note.clone(),
         feedback_busy: state.feedback.busy(),
-        levels: &|track, _, ago_s| match track {
-            Track::Host => level(0, ago_s),
-            Track::Device => level(1, ago_s),
+        sound: Sound {
+            now_s,
+            heard_s: now_s - state.lag_s,
+            host: &host_block,
+            device: &played_block,
+            gaps: played
+                .iter()
+                .flat_map(|p| p.wave.gaps().filter(|gap| p.during_s.contains(&gap.0)))
+                .collect(),
         },
         device_id,
     };
@@ -329,12 +345,11 @@ fn keep_above_floor(w: &Wiring) {
     }
 }
 
-fn follow_origin(shown: Option<f64>, origin_s: f64) -> f64 {
-    match shown {
-        Some(shown) if (origin_s - shown).abs() < ORIGIN_JUMP_S => {
-            shown + (origin_s - shown) * ORIGIN_FOLLOW
-        }
-        _ => origin_s,
+fn follow_lag(shown_s: f64, lag_s: f64) -> f64 {
+    if (lag_s - shown_s).abs() < LAG_JUMP_S {
+        shown_s + (lag_s - shown_s) * LAG_FOLLOW
+    } else {
+        lag_s
     }
 }
 

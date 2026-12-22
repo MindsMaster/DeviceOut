@@ -1,142 +1,16 @@
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
-use nih_plug_egui::egui::{self, pos2, Align2, Color32, Rect, Sense, Stroke, Ui};
+use nih_plug_egui::egui::{pos2, Align2, Color32, Ui};
 
-use crate::editor::draw::{self, medium, regular, white, Lines, Surface};
-use crate::editor::motion::follow;
-use crate::editor::wave::{self, Wave};
+use crate::editor::draw::{self, medium, regular, Lines, Surface};
 
 use super::controls::{group, Button};
 use super::sheet::Page;
-use super::{icon, rect, Action, Drag, Panel, Status, View};
+use super::{icon, rect, Action, Panel, Status, View};
 
-const LINK_X: f32 = 150.0;
-const LINK_Y: f32 = 78.0;
-const LINK_REACH: f32 = 24.0;
-const LINK_GRAB: std::ops::Range<f32> = 58.0..250.0;
 pub(super) const STRIP_BOTTOM: f32 = 304.0;
-pub(super) const DEVICE_SWAP_S: f64 = 0.42;
 
 impl Panel {
-    fn device_change(&self) -> f64 {
-        self.device_swap
-            .as_ref()
-            .map_or(1.0, |(start, _)| (self.clock.now_s - start) / DEVICE_SWAP_S)
-    }
-
-    pub(super) fn wave(&mut self, ui: &Ui, view: &View<'_>) {
-        let q = self.device_change() as f32;
-        Wave {
-            now_s: self.clock.now_s,
-            latency_ms: self.shown_ms,
-            px_per_ms: self.px_per_ms,
-            lively: self.lively,
-            connected: self.connected,
-            dip: 1.0 - 0.92 * (PI * q).sin().max(0.0),
-        }
-        .paint(ui.painter(), view.levels);
-    }
-
-    pub(super) fn link(&mut self, ui: &mut Ui, view: &View<'_>) {
-        let bounds = rect(0.0, 0.0, wave::WIDTH, wave::HEIGHT);
-        let x = LINK_X + self.shown_ms * self.px_per_ms;
-        let grip = Rect::from_x_y_ranges(
-            x - LINK_REACH..=x + LINK_REACH,
-            LINK_GRAB.start..=LINK_GRAB.end,
-        );
-        let dragging = matches!(self.drag, Some(Drag::Link { .. }));
-        if view.status.connected() {
-            let response = ui.interact(grip, ui.id().with("link"), Sense::drag());
-            if response.hovered() || dragging {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            if response.drag_started() || response.is_pointer_button_down_on() && !dragging {
-                if let Some(at) = response.interact_pointer_pos() {
-                    self.drag = Some(Drag::Link {
-                        from_x: at.x,
-                        from_ms: self.shown_ms,
-                    });
-                }
-            }
-            if let (Some(Drag::Link { from_x, from_ms }), Some(at)) =
-                (self.drag, ui.input(|i| i.pointer.latest_pos()))
-            {
-                if ui.input(|i| i.pointer.primary_down()) {
-                    self.nudge(view, from_ms + (at.x - from_x) / self.px_per_ms, None);
-                }
-            }
-            let near = f32::from(response.hovered() || dragging);
-            follow(&mut self.link_near, near, self.clock, 60.0);
-        } else {
-            follow(&mut self.link_near, 0.0, self.clock, 60.0);
-        }
-
-        let on = self.connected;
-        let near = self.link_near;
-        let y = LINK_Y + 0.5;
-        let painter = ui.painter().with_clip_rect(bounds);
-        let name = draw::text(
-            ui.ctx(),
-            "DAW",
-            medium(12.0),
-            Color32::from_rgb(163, 174, 208),
-        );
-        draw::put_right(&painter, pos2(LINK_X - 12.0, LINK_Y), &name);
-
-        let (start, end) = (LINK_X + 7.0, x - 7.0);
-        if end > start {
-            painter.line_segment(
-                [pos2(start, y), pos2(end, y)],
-                Stroke::new(1.0_f32, white(0.28 * on)),
-            );
-            if on < 1.0 {
-                painter.extend(egui::Shape::dashed_line(
-                    &[pos2(start, y), pos2(end, y)],
-                    Stroke::new(1.0_f32, white(0.28 * (1.0 - on))),
-                    2.0,
-                    5.0,
-                ));
-            }
-        }
-        painter.circle_filled(pos2(LINK_X, y), 3.5, Color32::from_rgb(163, 174, 208));
-
-        if on < 0.99 {
-            painter.circle_stroke(
-                pos2(x, y),
-                3.0,
-                Stroke::new(1.0_f32, draw::TEXT_DIM.gamma_multiply(1.0 - on)),
-            );
-        }
-        if on > 0.01 {
-            let beam = draw::rgba(255.0, 160.0, 115.0, (0.45 + 0.35 * near) * on);
-            painter.add(draw::fading_line(
-                pos2(x + 0.5, LINK_Y + 8.0),
-                wave::CENTER_Y + 70.0,
-                1.0,
-                beam,
-            ));
-            let halo = draw::rgba(255.0, 138.0, 92.0, (0.18 + 0.14 * near) * on);
-            painter.circle_filled(pos2(x, y), 8.0 + 3.0 * near, halo);
-            painter.circle_filled(pos2(x, y), 4.0, draw::ACCENT.gamma_multiply(on));
-        }
-
-        let q = self.device_change();
-        let (name, alpha) = match &self.device_swap {
-            Some((_, old)) if q < 0.5 => (old.as_str(), (PI * q as f32).cos().abs()),
-            Some(_) => (view.device.as_str(), (PI * q as f32).cos().abs()),
-            None => (view.device.as_str(), 1.0),
-        };
-        let ink = if on < 0.5 {
-            draw::TEXT_DIM
-        } else {
-            Color32::from_rgb(255, 195, 163)
-        };
-        let room = 740.0 - x - 16.0;
-        let ink = ink.gamma_multiply(alpha);
-        let galley = draw::elided(ui.ctx(), &[(name, ink)], medium(12.0), room);
-        draw::put(&painter, pos2(x + 16.0, LINK_Y), &galley);
-    }
-
     pub(super) fn header(&mut self, ui: &mut Ui, view: &View<'_>) {
         draw::icon(
             ui,

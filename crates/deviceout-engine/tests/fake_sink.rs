@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use deviceout_core::{level_clock_s, ring, RingProducer, LEVEL_BLOCK_S};
-use deviceout_engine::{start_with, EngineConfig, EngineHandle, EngineState, FaultKind, SourceBus};
+use deviceout_core::{ring, RingProducer, WaveHistory};
+use deviceout_engine::{
+    ring_capacity_for, start_with, EngineConfig, EngineHandle, EngineState, FaultKind, SourceBus,
+};
 use deviceout_sink::{AudioSink, SampleFormat, SinkError, StreamFormat, WriteReport};
 
 const RATE: u32 = 48_000;
@@ -243,18 +245,120 @@ fn two_tracks_reach_the_device_as_one_summed_stream() {
     assert_eq!(h.opens.load(Ordering::SeqCst), 1, "两路各开了一次设备");
 }
 
-#[test]
-fn the_level_history_shows_what_the_device_was_given() {
-    let h = Harness::new();
-    let config = config();
-    let levels = Arc::clone(&config.levels);
-    let heard = || levels.at((level_clock_s() - levels.origin_s()) / LEVEL_BLOCK_S);
-    let engine = start_with(Arc::clone(&h.bus), config, h.opener(2, |_| Ok(None)));
+/// 写设备时顺带扮演宿主 时间全由写入量推算
+struct Rehearsal {
+    tx: RingProducer,
+    sent: Arc<WaveHistory>,
+    late: std::ops::Range<f64>,
+    writes: usize,
+    pushed: usize,
+}
 
-    let pump = h.pump(0.5);
-    assert!(wait_for(&engine, Duration::from_secs(3), |_| heard() > 0.9));
-    drop(pump);
-    assert!(wait_for(&engine, Duration::from_secs(3), |_| heard() < 0.05));
+impl Rehearsal {
+    const DEVICE_RATE: u32 = 44_100;
+    const DEVICE_PERIOD: usize = 441;
+    const HOST_BLOCK: usize = 2_048;
+    const WRITES: usize = 900;
+
+    fn run(late: std::ops::Range<f64>) -> (Arc<WaveHistory>, Arc<WaveHistory>) {
+        let config = EngineConfig {
+            target_ms: 97.0,
+            max_block_frames: Self::HOST_BLOCK,
+            ..config()
+        };
+        let played = Arc::clone(&config.wave);
+        let sent = Arc::new(WaveHistory::default());
+        let bus = Arc::new(SourceBus::default());
+        let (tx, rx) = ring(ring_capacity_for(&config), CHANNELS);
+        bus.join(rx);
+        let mut sink = Some(Self {
+            tx,
+            sent: Arc::clone(&sent),
+            late,
+            writes: 0,
+            pushed: 0,
+        });
+        let engine = start_with(bus, config, move |_: &EngineConfig| {
+            Ok(sink.take().unwrap())
+        });
+        assert!(wait_for(&engine, Duration::from_secs(20), |h| {
+            h.metrics().state() == EngineState::Failed
+        }));
+        (sent, played)
+    }
+}
+
+impl AudioSink for Rehearsal {
+    fn format(&self) -> StreamFormat {
+        StreamFormat {
+            sample_rate: Self::DEVICE_RATE,
+            channels: CHANNELS as u16,
+            sample_format: SampleFormat::F32,
+        }
+    }
+
+    fn period_frames(&self) -> usize {
+        Self::DEVICE_PERIOD
+    }
+
+    fn buffer_frames(&self) -> usize {
+        Self::DEVICE_PERIOD * 4
+    }
+
+    fn prefill_silence(&mut self) -> Result<usize, SinkError> {
+        Ok(self.buffer_frames())
+    }
+
+    fn start(&mut self) -> Result<(), SinkError> {
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), SinkError> {
+        Ok(())
+    }
+
+    fn write(&mut self, _: &[f32]) -> Result<WriteReport, SinkError> {
+        self.writes += 1;
+        if self.writes > Self::WRITES {
+            return Err(SinkError::Stream("done".into()));
+        }
+        let rate = f64::from(RATE);
+        let now_s = (self.writes * Self::DEVICE_PERIOD) as f64 / f64::from(Self::DEVICE_RATE);
+        while self.pushed as f64 / rate < now_s && !self.late.contains(&now_s) {
+            let frames = self.pushed..self.pushed + Self::HOST_BLOCK;
+            let block: Vec<f32> = frames
+                .flat_map(|n| [(n as f32 * 0.003).sin().powi(2); CHANNELS])
+                .collect();
+            self.pushed += Self::HOST_BLOCK;
+            let end_s = self.pushed as f64 / rate;
+            self.sent.record(&block, CHANNELS, rate, end_s);
+            self.tx.push(&block);
+            self.tx.stamp(end_s, rate);
+        }
+        Ok(WriteReport::default())
+    }
+}
+
+#[test]
+fn the_device_wave_lies_on_top_of_the_host_wave() {
+    let (sent, played) = Rehearsal::run(0.0..0.0);
+    let high = |wave: &WaveHistory, block| wave.at(block).map(|(_, high)| high);
+    let blocks: Vec<_> = (400..3_400)
+        .map(|n| (high(&sent, n).unwrap(), high(&played, n).unwrap()))
+        .collect();
+    let alike = blocks.iter().filter(|(a, b)| (a - b).abs() < 0.03).count();
+    assert!(alike > 2_990, "{alike}");
+    assert_eq!(played.gaps().count(), 0);
+}
+
+#[test]
+fn a_dropout_is_marked_where_it_happened() {
+    let (_, played) = Rehearsal::run(5.0..5.06);
+    let gaps: Vec<_> = played.gaps().collect();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    let (start_s, length_s) = gaps[0];
+    assert!((4.9..5.05).contains(&start_s), "{gaps:?}");
+    assert!((0.01..0.09).contains(&length_s), "{gaps:?}");
 }
 
 #[test]

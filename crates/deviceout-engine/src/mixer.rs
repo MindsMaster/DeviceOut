@@ -105,7 +105,7 @@ pub struct Gap {
     pub levels: [usize; LOGGED_SOURCES],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixReport {
     pub fill: usize,
     pub live: usize,
@@ -113,6 +113,8 @@ pub(crate) struct MixReport {
     pub limit: RingLimit,
     pub overdue: bool,
     pub discarded: usize,
+    pub starving: bool,
+    pub read_until_s: Option<f64>,
     pub gap: Option<Gap>,
 }
 
@@ -123,19 +125,26 @@ pub(crate) struct Mixer {
     sources: Vec<Source>,
     scratch: Vec<f32>,
     channels: usize,
+    rate_hz: f64,
     fade_frames: usize,
     reported: Counters,
     suspect: Option<[usize; LOGGED_SOURCES]>,
 }
 
 impl Mixer {
-    pub(crate) fn new(bus: Arc<SourceBus>, stats: Arc<BridgeStats>, channels: usize) -> Self {
+    pub(crate) fn new(
+        bus: Arc<SourceBus>,
+        stats: Arc<BridgeStats>,
+        channels: usize,
+        rate_hz: f64,
+    ) -> Self {
         Self {
             bus,
             stats,
             sources: Vec::new(),
             scratch: Vec::new(),
             channels,
+            rate_hz,
             fade_frames: FADE_FRAMES,
             reported: Counters::default(),
             suspect: None,
@@ -193,6 +202,7 @@ impl Mixer {
             scratch,
             stats,
             channels,
+            rate_hz,
             fade_frames,
             bus,
             reported,
@@ -210,6 +220,7 @@ impl Mixer {
         let mut overdue = true;
         let mut late_samples = 0u64;
         let mut host_gap_us = 0u64;
+        let mut read_until_s = None;
 
         out.fill(0.0);
         for source in sources.iter_mut() {
@@ -244,6 +255,10 @@ impl Mixer {
             overdue &= source.quiet_s > step_s + dt_s;
 
             let filled = source.pull(scratch, *fade_frames);
+            if filled < out.len() {
+                let until_s = source.consumer.read_until_s(*rate_hz);
+                read_until_s = Some(read_until_s.map_or(until_s, |s: f64| s.max(until_s)));
+            }
             for (sum, add) in out.iter_mut().zip(scratch.iter()) {
                 *sum += *add;
             }
@@ -299,6 +314,8 @@ impl Mixer {
             limit,
             overdue,
             discarded,
+            starving: starved > 0,
+            read_until_s,
             gap,
         }
     }
@@ -314,6 +331,7 @@ mod tests {
     const BLOCK: usize = 4;
     const READY: usize = 20;
     const DT: f64 = 0.01;
+    const RATE: f64 = 400.0;
 
     fn bus() -> Arc<SourceBus> {
         Arc::new(SourceBus::default())
@@ -321,7 +339,7 @@ mod tests {
 
     fn mixer(bus: &Arc<SourceBus>) -> (Mixer, Arc<BridgeStats>) {
         let stats = Arc::new(BridgeStats::default());
-        let mut mixer = Mixer::new(Arc::clone(bus), Arc::clone(&stats), CHANNELS);
+        let mut mixer = Mixer::new(Arc::clone(bus), Arc::clone(&stats), CHANNELS, RATE);
         mixer.reserve(BLOCK * CHANNELS);
         mixer.fade_frames = 0;
         (mixer, stats)

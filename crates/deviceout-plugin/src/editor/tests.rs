@@ -20,6 +20,7 @@ fn wiring() -> Wiring {
         engine: Arc::new(EngineController::default()),
         devices: Arc::new(vec![device].into()),
         levels: Arc::default(),
+        wave: Arc::default(),
     }
 }
 
@@ -155,11 +156,10 @@ fn two_quiet_seconds_mean_no_signal() {
 }
 
 #[test]
-fn the_time_line_glides_over_jitter_and_follows_a_jump() {
-    assert_eq!(follow_origin(None, 10.0), 10.0);
-    let near = follow_origin(Some(10.0), 10.02);
-    assert!((10.0..10.005).contains(&near), "{near}");
-    assert_eq!(follow_origin(Some(10.0), 12.0), 12.0);
+fn the_latency_tail_glides_over_jitter_and_follows_a_jump() {
+    let near = follow_lag(0.10, 0.12);
+    assert!((0.10..0.105).contains(&near), "{near}");
+    assert_eq!(follow_lag(0.10, 1.0), 1.0);
 }
 
 #[test]

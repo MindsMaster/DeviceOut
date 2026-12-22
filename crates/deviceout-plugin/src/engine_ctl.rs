@@ -1,9 +1,10 @@
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::{Mutex, RwLock};
 
-use deviceout_core::{ring, LevelHistory, RingProducer};
+use deviceout_core::{level_clock_s, ring, RingProducer, WaveHistory};
 use deviceout_engine::{
     min_total_ms, ring_capacity_for, EngineConfig, EngineHandle, EngineMetrics, SourceBus,
 };
@@ -15,6 +16,7 @@ pub(crate) const QUEUE_PERIOD_STEPS: &[u32] = &[1, 2, 3, 4];
 pub(crate) const DEFAULT_QUEUE_PERIODS: u32 = 4;
 
 const UNATTACHED: u64 = 0;
+const WAVE_KEPT_S: f64 = 12.0;
 
 type Start = fn(Arc<SourceBus>, EngineConfig) -> EngineHandle;
 
@@ -65,7 +67,7 @@ struct Device {
     start: Start,
     wiring: Mutex<Wiring>,
     metrics: RwLock<Option<Arc<EngineMetrics>>>,
-    levels: Arc<LevelHistory>,
+    wave: Arc<WaveHistory>,
     target_ms: AtomicU32,
     floor_ms: AtomicU32,
     queue_periods: AtomicU32,
@@ -92,7 +94,7 @@ fn adopt(device_id: &str, start: Start) -> Arc<Device> {
             members: Vec::new(),
         }),
         metrics: RwLock::new(None),
-        levels: Arc::default(),
+        wave: Arc::default(),
         target_ms: AtomicU32::new(DEFAULT_TARGET_MS),
         floor_ms: AtomicU32::new(DEFAULT_TARGET_MS),
         queue_periods: AtomicU32::new(DEFAULT_QUEUE_PERIODS),
@@ -189,7 +191,7 @@ impl Device {
         wiring.config.target_ms = f64::from(self.target_ms.load(Ordering::Relaxed));
         wiring.config.device_queue_periods = self.queue_periods.load(Ordering::Relaxed);
         wiring.config.exclusive = self.exclusive.load(Ordering::Relaxed);
-        wiring.config.levels = Arc::clone(&self.levels);
+        wiring.config.wave = Arc::clone(&self.wave);
 
         for member in wiring.members.clone() {
             self.wire(wiring, &member);
@@ -201,11 +203,18 @@ impl Device {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct Played {
+    pub wave: Arc<WaveHistory>,
+    pub during_s: Range<f64>,
+}
+
 #[derive(Debug)]
 pub(crate) struct EngineController {
     start: Start,
     member: Arc<Member>,
     device: RwLock<Option<Arc<Device>>>,
+    played: RwLock<Vec<Played>>,
     wanted: Mutex<Option<EngineConfig>>,
     picked: Mutex<Option<String>>,
     turn: Mutex<()>,
@@ -227,6 +236,7 @@ impl EngineController {
             start,
             member: Arc::default(),
             device: RwLock::default(),
+            played: RwLock::default(),
             wanted: Mutex::default(),
             picked: Mutex::default(),
             turn: Mutex::default(),
@@ -247,8 +257,8 @@ impl EngineController {
         metrics
     }
 
-    pub(crate) fn device_levels(&self) -> Option<Arc<LevelHistory>> {
-        self.device.read().as_ref().map(|d| Arc::clone(&d.levels))
+    pub(crate) fn played(&self) -> Vec<Played> {
+        self.played.read().clone()
     }
 
     pub(crate) fn take_exclusive_refusal(&self) -> Option<ExclusiveRefusal> {
@@ -421,8 +431,13 @@ impl EngineController {
 
     fn join(&self, wanted: EngineConfig, floor_ms: u32) -> u32 {
         self.leave();
+        let joined_s = level_clock_s();
         let device = adopt(&wanted.device_id, self.start);
         let ms = device.admit(&self.member, &wanted, floor_ms);
+        self.played.write().push(Played {
+            wave: Arc::clone(&device.wave),
+            during_s: joined_s..f64::INFINITY,
+        });
         *self.wanted.lock() = Some(wanted);
         *self.device.write() = Some(device);
         self.target_ms.store(ms, Ordering::Relaxed);
@@ -433,6 +448,12 @@ impl EngineController {
         let device = self.device.write().take();
         if let Some(device) = device {
             device.release(&self.member);
+            let now_s = level_clock_s();
+            let mut played = self.played.write();
+            if let Some(last) = played.last_mut() {
+                last.during_s.end = now_s;
+            }
+            played.retain(|p| p.during_s.end > now_s - WAVE_KEPT_S);
         }
     }
 }

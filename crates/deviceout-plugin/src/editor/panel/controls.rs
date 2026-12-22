@@ -44,7 +44,7 @@ impl Panel {
             hover: Tween::still(0.0),
             press: Tween::still(0.0),
         });
-        let hovered = response.hovered() && self.drag.is_none();
+        let hovered = response.hovered() && !self.dragging;
         touch.hover.go(f32::from(hovered), clock, 100.0, Ease::Out);
         if response.is_pointer_button_down_on() {
             touch.press.go(1.0, clock, 80.0, Ease::Out);
@@ -174,7 +174,7 @@ impl Panel {
 
     pub(super) fn tip(&mut self, ui: &mut Ui) {
         let seen = std::mem::take(&mut self.tip_seen);
-        if !seen || self.menu.live().is_some() || self.drag.is_some() {
+        if !seen || self.menu.live().is_some() || self.dragging {
             self.tip = None;
             return;
         }

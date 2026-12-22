@@ -6,7 +6,7 @@ use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use parking_lot::RwLock;
 
-use deviceout_core::{level_clock_s, LevelHistory, LevelMeter};
+use deviceout_core::{level_clock_s, LevelHistory, LevelMeter, WaveClock, WaveHistory};
 use deviceout_engine::EngineConfig;
 use deviceout_update::Task;
 
@@ -33,6 +33,9 @@ pub struct DeviceOut {
     channels: usize,
     meter: LevelMeter,
     levels: Arc<LevelHistory>,
+    rate_hz: f64,
+    clock: WaveClock,
+    wave: Arc<WaveHistory>,
     devices: Arc<Devices>,
     heartbeat: Option<Heartbeat>,
 }
@@ -84,6 +87,9 @@ impl Default for DeviceOut {
             channels: 2,
             meter: LevelMeter::new(48_000.0),
             levels: Arc::default(),
+            rate_hz: 48_000.0,
+            clock: WaveClock::default(),
+            wave: Arc::default(),
             devices: Arc::default(),
             heartbeat: None,
         }
@@ -116,6 +122,7 @@ impl Plugin for DeviceOut {
             engine: Arc::clone(&self.engine),
             devices: Arc::clone(&self.devices),
             levels: Arc::clone(&self.levels),
+            wave: Arc::clone(&self.wave),
         })
     }
 
@@ -138,6 +145,8 @@ impl Plugin for DeviceOut {
         self.scratch = vec![0.0; buffer_config.max_buffer_size as usize * channels];
         self.channels = channels;
         self.meter = LevelMeter::new(source_rate);
+        self.rate_hz = source_rate;
+        self.clock = WaveClock::default();
 
         self.devices.scan();
 
@@ -197,8 +206,11 @@ impl Plugin for DeviceOut {
             }
         }
         let block = &self.scratch[..n];
-        self.meter
-            .record(block, self.channels, level_clock_s(), &self.levels);
+        let now_s = level_clock_s();
+        self.meter.record(block, self.channels, now_s, &self.levels);
+        let block_s = (n / self.channels) as f64 / self.rate_hz;
+        let end_s = self.clock.advance(block_s, now_s);
+        self.wave.record(block, self.channels, self.rate_hz, end_s);
 
         let Some(mut guard) = self.engine.producer().try_lock() else {
             self.engine.note_host_drop();
@@ -206,6 +218,7 @@ impl Plugin for DeviceOut {
         };
         if let Some(producer) = guard.as_mut() {
             producer.push(block);
+            producer.stamp(end_s, self.rate_hz);
         }
 
         ProcessStatus::Normal

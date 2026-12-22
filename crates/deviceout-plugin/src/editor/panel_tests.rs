@@ -5,6 +5,7 @@ use nih_plug_egui::egui::{
 };
 
 use super::panel::*;
+use super::wave::Sound;
 use super::{draw, fonts};
 
 const DEVICE_CHIP: Pos2 = pos2(90.0, 428.0);
@@ -110,7 +111,13 @@ impl Stage {
             feedback_in_app: true,
             feedback_note: self.note.clone(),
             feedback_busy: false,
-            levels: &|_, _, _| 0.5,
+            sound: Sound {
+                now_s: self.now_s,
+                heard_s: self.now_s - 0.2,
+                host: &|_| Some((-0.5, 0.5)),
+                device: &|_| Some((-0.5, 0.5)),
+                gaps: vec![(self.now_s - 4.0, 0.09)],
+            },
         };
         let viewport = egui::ViewportInfo {
             native_pixels_per_point: Some(self.scale),
@@ -375,17 +382,6 @@ fn dragging_the_ruler_asks_for_one_latency_at_the_end() {
     let asked = stage.latencies();
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!((500..540).contains(&asked[0]), "{asked:?}");
-}
-
-#[test]
-fn the_link_dot_moves_the_latency_by_its_own_scale() {
-    let mut stage = stage();
-    stage.press(pos2(250.0, 120.0), true);
-    stage.point(pos2(260.0, 120.0));
-    stage.point(pos2(300.0, 120.0));
-    stage.press(pos2(300.0, 120.0), false);
-    stage.wait(0.5);
-    assert_eq!(stage.latencies(), [300]);
 }
 
 #[test]

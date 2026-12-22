@@ -2,7 +2,7 @@ use deviceout_i18n::{fill, Lang, Preference, Strings};
 use deviceout_update::outbox::FeedbackKind;
 use nih_plug_egui::egui::Color32;
 
-use crate::editor::{draw, wave::Levels};
+use crate::editor::{draw, wave::Sound};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::editor) enum Status {
@@ -99,7 +99,7 @@ pub(in crate::editor) struct View<'a> {
     pub feedback_in_app: bool,
     pub feedback_note: String,
     pub feedback_busy: bool,
-    pub levels: &'a Levels<'a>,
+    pub sound: Sound<'a>,
 }
 
 impl Status {
@@ -113,10 +113,6 @@ impl Status {
             Self::Stopped => (draw::TEXT_DIM, t.state_stopped),
             Self::Idle => (draw::TEXT_DIM, t.state_idle),
         }
-    }
-
-    pub(super) fn connected(self) -> bool {
-        matches!(self, Self::Running | Self::NoSignal | Self::Priming)
     }
 }
 

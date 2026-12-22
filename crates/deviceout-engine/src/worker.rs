@@ -5,14 +5,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use deviceout_core::{
-    level_clock_s, DriftController, DriftResampler, DriftTuning, LevelHistory, LevelMeter,
-    RingConsumer, RingLimit,
+    level_clock_s, DriftController, DriftResampler, DriftTuning, RingConsumer, RingLimit,
+    WaveHistory,
 };
 use deviceout_sink::{AudioSink, SinkError, StreamFormat};
 
 use crate::error::{EngineError, Fault};
 use crate::metrics::{EngineMetrics, EngineState, StreamInfo};
-use crate::mixer::{Mixer, SourceBus, SourceId};
+use crate::mixer::{MixReport, Mixer, SourceBus, SourceId};
 use crate::trace::{Trace, TraceHeader};
 
 #[derive(Debug, Clone)]
@@ -30,7 +30,7 @@ pub struct EngineConfig {
     pub tuning: DriftTuning,
     pub trace_path: Option<std::path::PathBuf>,
     pub host_drops: Option<&'static AtomicU64>,
-    pub levels: Arc<LevelHistory>,
+    pub wave: Arc<WaveHistory>,
 }
 
 impl Default for EngineConfig {
@@ -47,7 +47,7 @@ impl Default for EngineConfig {
             initial_drift_ppm: 0.0,
             trace_path: None,
             host_drops: None,
-            levels: Arc::default(),
+            wave: Arc::default(),
             prime_timeout_s: 5.0,
             tuning: DriftTuning::default(),
         }
@@ -367,6 +367,7 @@ fn run<O: OpenSink>(
         Arc::clone(&sources),
         Arc::clone(metrics.stats()),
         config.channels,
+        config.source_rate_hz,
     );
     let mut ready = Some(ready);
     let mut saw_device_loss = false;
@@ -452,8 +453,10 @@ pub(crate) struct Worker<S: AudioSink> {
     target_frames: f64,
     settle: SettleWatch,
     trace: TraceHeader,
-    meter: LevelMeter,
-    levels: Arc<LevelHistory>,
+    source_rate_hz: f64,
+    wave: Arc<WaveHistory>,
+    played_until_s: Option<f64>,
+    starved_at_s: Option<f64>,
 }
 
 impl<S: AudioSink> Worker<S> {
@@ -546,8 +549,10 @@ impl<S: AudioSink> Worker<S> {
             target_frames,
             settle: SettleWatch::new(settle_wait(config), config.initial_drift_ppm),
             trace,
-            meter: LevelMeter::new(sink_rate),
-            levels: Arc::clone(&config.levels),
+            source_rate_hz: config.source_rate_hz,
+            wave: Arc::clone(&config.wave),
+            played_until_s: None,
+            starved_at_s: None,
         })
     }
 
@@ -582,10 +587,7 @@ impl<S: AudioSink> Worker<S> {
                 .process(&self.pull_buf[..samples], &mut self.out_buf)?;
 
             let report = self.sink.write(&self.out_buf)?;
-            let heard_at_s =
-                level_clock_s() + report.queued_frames as f64 / f64::from(self.format.sample_rate);
-            self.meter
-                .record(&self.out_buf, self.channels, heard_at_s, &self.levels);
+            self.draw(&mix, report.queued_frames);
 
             if period == 0 {
                 waited_s += self.dt_s;
@@ -626,6 +628,32 @@ impl<S: AudioSink> Worker<S> {
 
         self.sink.stop()?;
         Ok(())
+    }
+
+    fn draw(&mut self, mix: &MixReport, queued_frames: usize) {
+        let rate_hz = f64::from(self.format.sample_rate);
+        let read_until_s = mix
+            .read_until_s
+            .map(|s| s - self.resampler.output_delay() as f64 / rate_hz);
+        self.played_until_s = read_until_s.or(self.played_until_s.map(|s| s + self.dt_s));
+        let Some(until_s) = self.played_until_s else {
+            return;
+        };
+        self.wave
+            .record(&self.out_buf, self.channels, rate_hz, until_s);
+        let heard_at_s = level_clock_s() + queued_frames as f64 / rate_hz;
+        self.wave.set_lag_s(heard_at_s - until_s);
+
+        if let Some(gap) = mix.gap {
+            let length_s = gap.silent_samples as f64 / self.channels as f64 / self.source_rate_hz;
+            let start_s = self.starved_at_s.take().unwrap_or(until_s);
+            self.wave.push_gap(start_s, length_s);
+        }
+        if mix.starving {
+            self.starved_at_s.get_or_insert(until_s);
+        } else if mix.live == 0 {
+            self.starved_at_s = None;
+        }
     }
 }
 
