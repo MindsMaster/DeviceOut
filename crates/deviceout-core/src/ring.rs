@@ -166,6 +166,8 @@ pub struct RingProducer {
     stats: Arc<BridgeStats>,
     channels: usize,
     last_push: Option<Instant>,
+    origin_s: Arc<AtomicU64>,
+    written: u64,
 }
 
 fn whole_frames(samples: usize, channels: usize) -> usize {
@@ -186,6 +188,7 @@ impl RingProducer {
             self.stats.note_push_gap_us(gap as u64);
         }
 
+        self.written += (written / self.channels) as u64;
         let dropped = interleaved.len() - written;
         self.stats.record_push(written / self.channels, dropped);
 
@@ -194,6 +197,11 @@ impl RingProducer {
         } else {
             PushOutcome::Overrun { dropped }
         }
+    }
+
+    pub fn stamp(&self, end_s: f64, rate_hz: f64) {
+        let origin_s = end_s - self.written as f64 / rate_hz;
+        self.origin_s.store(origin_s.to_bits(), Ordering::Relaxed);
     }
 
     pub fn stats(&self) -> &Arc<BridgeStats> {
@@ -207,6 +215,8 @@ pub struct RingConsumer {
     stats: Arc<BridgeStats>,
     channels: usize,
     capacity: usize,
+    origin_s: Arc<AtomicU64>,
+    read: u64,
 }
 
 impl RingConsumer {
@@ -220,6 +230,7 @@ impl RingConsumer {
                 out[..first.len()].copy_from_slice(first);
                 out[first.len()..first.len() + second.len()].copy_from_slice(second);
                 chunk.commit_all();
+                self.read += (take / self.channels) as u64;
             }
         }
 
@@ -244,10 +255,15 @@ impl RingConsumer {
         match self.inner.read_chunk(take) {
             Ok(chunk) => {
                 chunk.commit_all();
+                self.read += (take / self.channels) as u64;
                 take / self.channels
             }
             Err(_) => 0,
         }
+    }
+
+    pub fn read_until_s(&self, rate_hz: f64) -> f64 {
+        f64::from_bits(self.origin_s.load(Ordering::Relaxed)) + self.read as f64 / rate_hz
     }
 
     pub fn available_frames(&self) -> usize {
@@ -274,6 +290,7 @@ pub fn ring(capacity_frames: usize, channels: usize) -> (RingProducer, RingConsu
     let capacity = capacity_frames * channels;
     let (producer, consumer) = rtrb::RingBuffer::new(capacity);
     let stats = Arc::new(BridgeStats::default());
+    let origin_s = Arc::new(AtomicU64::new(0));
 
     (
         RingProducer {
@@ -281,12 +298,16 @@ pub fn ring(capacity_frames: usize, channels: usize) -> (RingProducer, RingConsu
             stats: Arc::clone(&stats),
             channels,
             last_push: None,
+            origin_s: Arc::clone(&origin_s),
+            written: 0,
         },
         RingConsumer {
             inner: consumer,
             stats,
             channels,
             capacity,
+            origin_s,
+            read: 0,
         },
     )
 }
@@ -304,6 +325,20 @@ mod tests {
         let mut out = vec![-1.0f32; 32];
         assert_eq!(rx.pull(&mut out), PullOutcome::Ok);
         assert_eq!(out, input);
+    }
+
+    #[test]
+    fn a_sample_read_keeps_the_time_it_was_written_at() {
+        let (mut tx, mut rx) = ring(8, 1);
+        tx.push(&[0.0; 4]);
+        tx.stamp(10.0, 100.0);
+        rx.pull(&mut [0.0; 3]);
+        assert!((rx.read_until_s(100.0) - 9.99).abs() < 1.0e-9);
+
+        tx.push(&[0.0; 12]);
+        tx.stamp(10.12, 100.0);
+        rx.discard(8);
+        assert!((rx.read_until_s(100.0) - 10.12).abs() < 1.0e-9);
     }
 
     #[test]
