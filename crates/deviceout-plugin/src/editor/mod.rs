@@ -129,10 +129,7 @@ pub(crate) fn create(w: Wiring) -> Option<Box<dyn Editor>> {
             ui.window = window::Window::default();
         },
         move |ctx, _setter, state| {
-            if state.window.hidden() {
-                state.window.claim_keys(Keys::Host, false);
-                return;
-            }
+            state.window.pace();
             if state.window.left_for_host() {
                 ctx.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
             }

@@ -9,16 +9,22 @@ use windows_sys::Win32::UI::Input::Ime::{
     ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT, COMPOSITIONFORM,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, IsIconic, IsWindowVisible, SystemParametersInfoW, GA_ROOT,
+    GetAncestor, IsIconic, IsWindowVisible, SetTimer, SystemParametersInfoW, GA_ROOT,
     SPI_GETCLIENTAREAANIMATION,
 };
 
 use super::keys::{Claim, Keys};
 
+/// baseview 的刷新定时器和间隔
+const FRAME_TIMER: usize = 4242;
+const FRAME_MS: u32 = 15;
+const HIDDEN_FRAME_MS: u32 = 250;
+
 #[derive(Debug, Default)]
 pub(super) struct Window {
     handle: Arc<AtomicIsize>,
     claim: Claim,
+    slow: bool,
 }
 
 impl Window {
@@ -43,10 +49,17 @@ impl Window {
         }));
     }
 
-    pub(super) fn hidden(&self) -> bool {
-        self.handle().is_some_and(|window| unsafe {
-            IsWindowVisible(window) == 0 || IsIconic(GetAncestor(window, GA_ROOT)) != 0
-        })
+    pub(super) fn pace(&mut self) {
+        let Some(window) = self.handle() else {
+            return;
+        };
+        let hidden =
+            unsafe { IsWindowVisible(window) == 0 || IsIconic(GetAncestor(window, GA_ROOT)) != 0 };
+        if hidden != self.slow {
+            self.slow = hidden;
+            let ms = if hidden { HIDDEN_FRAME_MS } else { FRAME_MS };
+            unsafe { SetTimer(window, FRAME_TIMER, ms, None) };
+        }
     }
 
     pub(super) fn claim_keys(&mut self, keys: Keys, clicked: bool) {
