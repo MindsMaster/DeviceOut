@@ -13,33 +13,13 @@ use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::device::{SampleFormat, StreamFormat};
 use crate::error::SinkError;
+use crate::options::{device_queue_limit, SinkOptions};
 use crate::wasapi::{find_device_by_id, parse_format, ComGuard};
 use crate::{AudioSink, WriteReport};
 
 const WAIT_TIMEOUT_MS: u32 = 2000;
 
-pub const MIN_QUEUE_PERIODS: u32 = 1;
-pub const MAX_QUEUE_PERIODS: u32 = 4;
-pub const DEFAULT_QUEUE_PERIODS: u32 = 4;
-
 const HNS_PER_SECOND: f64 = 1.0e7;
-
-#[derive(Debug, Clone, Copy)]
-pub struct SinkOptions {
-    pub buffer_ms: u32,
-    pub queue_periods: u32,
-    pub exclusive: bool,
-}
-
-impl Default for SinkOptions {
-    fn default() -> Self {
-        Self {
-            buffer_ms: 80,
-            queue_periods: DEFAULT_QUEUE_PERIODS,
-            exclusive: false,
-        }
-    }
-}
 
 pub fn frames_of(duration_hns: i64, sample_rate: u32) -> usize {
     ((duration_hns as f64 / HNS_PER_SECOND * f64::from(sample_rate)).round() as usize).max(1)
@@ -50,13 +30,6 @@ pub fn duration_of(frames: u32, sample_rate: u32) -> i64 {
         return 0;
     }
     (HNS_PER_SECOND * f64::from(frames) / f64::from(sample_rate)).round() as i64
-}
-
-pub fn device_queue_limit(period_frames: usize, buffer_frames: usize, periods: u32) -> usize {
-    let periods = periods.clamp(MIN_QUEUE_PERIODS, MAX_QUEUE_PERIODS) as usize;
-    period_frames
-        .saturating_mul(periods)
-        .clamp(1, buffer_frames.max(1))
 }
 
 #[derive(Debug)]
@@ -479,28 +452,6 @@ mod tests {
         assert_eq!(duration_of(144, 48_000), 30_000);
         assert_eq!(frames_of(0, 48_000), 1);
         assert_eq!(duration_of(480, 0), 0);
-    }
-
-    #[test]
-    fn the_device_queue_holds_the_requested_periods_not_the_whole_buffer() {
-        assert_eq!(device_queue_limit(480, 4_800, 2), 960);
-        assert_eq!(device_queue_limit(480, 4_800, 3), 1_440);
-        assert_eq!(device_queue_limit(480, 4_800, 4), 1_920);
-        assert_eq!(device_queue_limit(128, 4_800, 2), 256);
-    }
-
-    #[test]
-    fn a_silly_period_count_is_pulled_back_into_range() {
-        assert_eq!(device_queue_limit(480, 4_800, 0), 480);
-        assert_eq!(device_queue_limit(480, 4_800, 1), 480);
-        assert_eq!(device_queue_limit(480, 4_800, u32::MAX), 1_920);
-    }
-
-    #[test]
-    fn the_device_queue_never_exceeds_the_allocated_buffer() {
-        assert_eq!(device_queue_limit(480, 480, 2), 480);
-        assert_eq!(device_queue_limit(480, 0, 2), 1);
-        assert_eq!(device_queue_limit(usize::MAX, 1_920, 2), 1_920);
     }
 
     fn rendered(fmt: SampleFormat, src: &[f32]) -> Vec<u8> {

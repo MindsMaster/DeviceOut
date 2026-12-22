@@ -30,6 +30,12 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings -A semicolon-in-expressions-from-non-local-macros
       - run: cargo test --locked --workspace
 
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo test --locked -p deviceout-core -p deviceout-sink -p deviceout-engine --lib --tests
+
   package:
     runs-on: windows-latest
     steps:

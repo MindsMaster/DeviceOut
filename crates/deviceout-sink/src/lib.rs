@@ -1,5 +1,6 @@
 pub mod device;
 pub mod error;
+pub mod options;
 
 #[cfg(windows)]
 pub mod priority;
@@ -10,13 +11,13 @@ pub mod wasapi;
 
 pub use device::{DeviceInfo, SampleFormat, StreamFormat};
 pub use error::SinkError;
+pub use options::{
+    device_queue_limit, SinkOptions, DEFAULT_QUEUE_PERIODS, MAX_QUEUE_PERIODS, MIN_QUEUE_PERIODS,
+};
 #[cfg(windows)]
 pub use priority::AudioPriority;
 #[cfg(windows)]
-pub use render::{
-    device_queue_limit, SinkOptions, WasapiSink, DEFAULT_QUEUE_PERIODS, MAX_QUEUE_PERIODS,
-    MIN_QUEUE_PERIODS,
-};
+pub use render::WasapiSink;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WriteReport {

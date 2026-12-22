@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 use std::sync::Arc;
 
 use deviceout_core::ring;
