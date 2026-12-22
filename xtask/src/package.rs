@@ -131,13 +131,14 @@ pub fn package(args: &[String]) -> Result<()> {
     }
     let zip = out_dir.join(format!("DeviceOut-{version}-vst3.zip"));
     write_zip(&bundle, &zip)?;
-    let sums = out_dir.join("SHA256SUMS.txt");
-    fs::write(&sums, checksums(&[&setup, &zip])?)?;
+    let sums = checksums(&[&setup, &zip])?;
+    fs::write(out_dir.join("SHA256SUMS.txt"), &sums)?;
 
     println!();
-    for path in [&setup, &zip, &sums] {
+    for path in [&setup, &zip] {
         println!("{}（{} 字节）", path.display(), fs::metadata(path)?.len());
     }
+    print!("{sums}");
 
     if skip_feed {
         println!("跳过 feed 和签名（--no-feed）");
