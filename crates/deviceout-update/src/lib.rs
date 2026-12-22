@@ -2,6 +2,7 @@ mod clock;
 mod diag;
 mod feed;
 mod lock;
+mod log;
 pub mod outbox;
 pub mod paths;
 mod pending;
@@ -17,6 +18,7 @@ mod version;
 pub use clock::{now_ms, unix_now};
 pub use diag::{build_diagnostics, os_short, sanitize_user_paths, write_panic};
 pub use feed::{parse_feed, Feed};
+pub use log::append_log;
 pub use outbox::{
     cleanup_capped_dir, ensure_feedback_id, list_json, load_item, move_item, new_outbox_item,
     save_item, FeedbackKind, OutboxItem, FAILED_CAP, MAX_ATTEMPTS, OUTBOX_CAP, SENT_CAP,

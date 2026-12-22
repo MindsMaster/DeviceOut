@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use deviceout_update::paths;
@@ -15,15 +14,6 @@ pub fn log(msg: &str) {
     } else {
         paths::update_log_path()
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let ts = deviceout_update::unix_now();
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let _ = writeln!(f, "{ts} {msg}");
-    }
+    let line = format!("{} {msg}", deviceout_update::unix_now());
+    let _ = deviceout_update::append_log(&path, &line);
 }

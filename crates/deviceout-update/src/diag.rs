@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::paths;
+use crate::{append_log, log, paths};
 
 pub fn sanitize_user_paths(input: &str) -> String {
     let mut s = input.to_string();
@@ -59,19 +59,8 @@ fn next_sep_or_end(s: &str, start: usize) -> Option<usize> {
 }
 
 pub fn write_panic(info: &dyn std::fmt::Display) -> std::io::Result<()> {
-    let path = paths::panic_log_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let ts = crate::unix_now();
-    let mut line = format!("{ts} panic: {info}\n");
-    line = sanitize_user_paths(&line);
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)?;
-    f.write_all(line.as_bytes())
+    let line = format!("{} panic: {info}", crate::unix_now());
+    append_log(&paths::panic_log_path(), &sanitize_user_paths(&line))
 }
 
 pub fn build_diagnostics(bundle: Option<&Path>, plugin_version: &str) -> String {
@@ -122,29 +111,17 @@ pub fn build_diagnostics(bundle: Option<&Path>, plugin_version: &str) -> String 
     if let Some(err) = state.last_install_error {
         lines.push(format!("last_install_error={}", sanitize_user_paths(&err)));
     }
-    let log_tail = tail_file(&paths::update_log_path(), 32 * 1024);
+    let log_tail = log::tail(&paths::update_log_path(), 32 * 1024);
     if !log_tail.is_empty() {
         lines.push("--- update.log ---".into());
         lines.push(sanitize_user_paths(&log_tail));
     }
-    let panic_tail = tail_file(&paths::panic_log_path(), 8 * 1024);
+    let panic_tail = log::tail(&paths::panic_log_path(), 8 * 1024);
     if !panic_tail.is_empty() {
         lines.push("--- panic.log ---".into());
         lines.push(sanitize_user_paths(&panic_tail));
     }
     lines.join("\n")
-}
-
-fn tail_file(path: &Path, max: usize) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
-        return String::new();
-    };
-    let slice = if bytes.len() > max {
-        &bytes[bytes.len() - max..]
-    } else {
-        &bytes
-    };
-    String::from_utf8_lossy(slice).into_owned()
 }
 
 pub fn os_short() -> String {
