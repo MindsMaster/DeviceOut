@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "Paramètres",
     language: "Langue",
     follow_system: "Suivre le système",
     qq_group: "Groupe QQ",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "Exclusif",
     buffer_at_target: "Stable",
     restore_defaults: "Valeurs par défaut",
+    hint_device: "Sélectionner le périphérique de sortie audio",
+    hint_latency: "Régler le délai entre l'hôte et le périphérique de sortie",
+    hint_buffer: "Régler la taille du tampon du périphérique de sortie",
+    hint_mode: "Contourner le mixeur Windows et réserver le périphérique",
     exclusive_fell_back: "Mode exclusif indisponible, mode partagé utilisé",
     exclusive_not_allowed: "Windows n'autorise pas le mode exclusif pour ce périphérique, mode partagé utilisé",
     exclusive_in_use: "Un autre programme utilise ce périphérique, mode partagé utilisé",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "entier 32 bits",
 
     state_running: "En cours",
+    no_signal: "Aucun signal d'entrée",
     state_priming: "Préremplissage",
     state_stopped: "Arrêté",
     state_error: "Erreur",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "Le flux audio a échoué",
     fault_resample: "Échec du rééchantillonnage",
     fault_engine: "Le moteur n'a pas pu démarrer",
+    dropout_detected: "Coupure audio détectée",
+    raise_latency: "Augmenter la latence à {ms} ms",
     fault_retry: "{message} (tentative {attempt})",
 
     alert_dropouts: "Coupures : {underruns} sous-alimentations, {overruns} débordements, {seconds} s de silence",

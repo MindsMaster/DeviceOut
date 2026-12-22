@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "设置",
     language: "语言",
     follow_system: "跟随系统",
     qq_group: "QQ群",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "独占",
     buffer_at_target: "稳定",
     restore_defaults: "恢复默认值",
+    hint_device: "选择音频输出设备",
+    hint_latency: "设置从宿主到输出设备的延迟",
+    hint_buffer: "设置输出设备的缓冲大小",
+    hint_mode: "绕过 Windows 混音器，独占输出设备",
     exclusive_fell_back: "独占模式不可用，已回落共享模式",
     exclusive_not_allowed: "Windows 设置不允许独占此设备，已回落共享模式",
     exclusive_in_use: "设备正被其他程序占用，已回落共享模式",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "32 位整型",
 
     state_running: "运行中",
+    no_signal: "无输入信号",
     state_priming: "预填充",
     state_stopped: "已停止",
     state_error: "出错",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "音频流出错",
     fault_resample: "重采样出错",
     fault_engine: "引擎无法启动",
+    dropout_detected: "检测到音频断流",
+    raise_latency: "延迟增至 {ms} ms",
     fault_retry: "{message}（第 {attempt} 次重试）",
 
     alert_dropouts: "断流：欠载 {underruns} 次，溢出 {overruns} 次，静音 {seconds} s",

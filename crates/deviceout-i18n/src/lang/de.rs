@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "Einstellungen",
     language: "Sprache",
     follow_system: "Systemsprache",
     qq_group: "QQ-Gruppe",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "Exklusiv",
     buffer_at_target: "Stabil",
     restore_defaults: "Standardwerte",
+    hint_device: "Audioausgabegerät auswählen",
+    hint_latency: "Verzögerung vom Host zum Ausgabegerät festlegen",
+    hint_buffer: "Puffergröße des Ausgabegeräts festlegen",
+    hint_mode: "Windows-Mixer umgehen und Gerät exklusiv nutzen",
     exclusive_fell_back: "Exklusivmodus nicht verfügbar, gemeinsamer Modus wird verwendet",
     exclusive_not_allowed: "Windows erlaubt für dieses Gerät keinen Exklusivmodus, gemeinsamer Modus aktiv",
     exclusive_in_use: "Ein anderes Programm nutzt das Gerät, gemeinsamer Modus aktiv",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "32-Bit-Ganzzahl",
 
     state_running: "Läuft",
+    no_signal: "Kein Eingangssignal",
     state_priming: "Vorfüllen",
     state_stopped: "Gestoppt",
     state_error: "Fehler",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "Der Audiostream ist fehlgeschlagen",
     fault_resample: "Resampling fehlgeschlagen",
     fault_engine: "Die Engine konnte nicht starten",
+    dropout_detected: "Audioaussetzer erkannt",
+    raise_latency: "Latenz auf {ms} ms erhöhen",
     fault_retry: "{message} (Versuch {attempt})",
 
     alert_dropouts: "Aussetzer: {underruns} Underruns, {overruns} Overruns, {seconds} s stumm",

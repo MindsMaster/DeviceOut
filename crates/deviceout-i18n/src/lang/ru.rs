@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "Настройки",
     language: "Язык",
     follow_system: "Как в системе",
     qq_group: "Группа QQ",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "Монопольный",
     buffer_at_target: "Стабильно",
     restore_defaults: "Сбросить настройки",
+    hint_device: "Выбрать устройство вывода звука",
+    hint_latency: "Задать задержку от хоста до устройства вывода",
+    hint_buffer: "Задать размер буфера устройства вывода",
+    hint_mode: "Обойти микшер Windows и занять устройство",
     exclusive_fell_back: "Монопольный режим недоступен, используется общий",
     exclusive_not_allowed: "Windows не разрешает монопольный режим для этого устройства, используется общий режим",
     exclusive_in_use: "Устройство занято другой программой, используется общий режим",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "32-бит целое",
 
     state_running: "Работает",
+    no_signal: "Нет входного сигнала",
     state_priming: "Заполнение",
     state_stopped: "Остановлено",
     state_error: "Ошибка",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "Сбой аудиопотока",
     fault_resample: "Сбой ресемплирования",
     fault_engine: "Движок не удалось запустить",
+    dropout_detected: "Обнаружен обрыв звука",
+    raise_latency: "Увеличить задержку до {ms} ms",
     fault_retry: "{message} (попытка {attempt})",
 
     alert_dropouts: "Пропуски: {underruns} недогрузок, {overruns} переполнений, {seconds} с тишины",

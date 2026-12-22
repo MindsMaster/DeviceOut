@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "Configuración",
     language: "Idioma",
     follow_system: "Seguir al sistema",
     qq_group: "Grupo QQ",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "Exclusivo",
     buffer_at_target: "Estable",
     restore_defaults: "Restaurar valores",
+    hint_device: "Seleccionar el dispositivo de salida de audio",
+    hint_latency: "Ajustar el retardo entre el host y el dispositivo de salida",
+    hint_buffer: "Ajustar el tamaño del búfer del dispositivo de salida",
+    hint_mode: "Omitir el mezclador de Windows y reservar el dispositivo",
     exclusive_fell_back: "Modo exclusivo no disponible, usando modo compartido",
     exclusive_not_allowed: "Windows no permite el modo exclusivo en este dispositivo, se usa el modo compartido",
     exclusive_in_use: "Otro programa está usando el dispositivo, se usa el modo compartido",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "entero de 32 bits",
 
     state_running: "En marcha",
+    no_signal: "Sin señal de entrada",
     state_priming: "Prellenando",
     state_stopped: "Detenido",
     state_error: "Error",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "El flujo de audio falló",
     fault_resample: "Falló el remuestreo",
     fault_engine: "El motor no pudo iniciarse",
+    dropout_detected: "Corte de audio detectado",
+    raise_latency: "Aumentar la latencia a {ms} ms",
     fault_retry: "{message} (intento {attempt})",
 
     alert_dropouts: "Cortes: {underruns} subdesbordamientos, {overruns} desbordamientos, {seconds} s en silencio",

@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "การตั้งค่า",
     language: "ภาษา",
     follow_system: "ตามระบบ",
     qq_group: "กลุ่ม QQ",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "เฉพาะ",
     buffer_at_target: "เสถียร",
     restore_defaults: "คืนค่าเริ่มต้น",
+    hint_device: "เลือกอุปกรณ์เอาต์พุตเสียง",
+    hint_latency: "ตั้งเวลาหน่วงจากโฮสต์ถึงอุปกรณ์เอาต์พุต",
+    hint_buffer: "ตั้งขนาดบัฟเฟอร์ของอุปกรณ์เอาต์พุต",
+    hint_mode: "ข้ามมิกเซอร์ของ Windows และใช้อุปกรณ์แบบเอกสิทธิ์",
     exclusive_fell_back: "ใช้โหมดเอกสิทธิ์ไม่ได้ กำลังใช้โหมดแบ่งใช้",
     exclusive_not_allowed: "Windows ไม่อนุญาตโหมดเอกสิทธิ์สำหรับอุปกรณ์นี้ จึงใช้โหมดแบ่งใช้",
     exclusive_in_use: "โปรแกรมอื่นกำลังใช้อุปกรณ์นี้ จึงใช้โหมดแบ่งใช้",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "จำนวนเต็ม 32 บิต",
 
     state_running: "กำลังทำงาน",
+    no_signal: "ไม่มีสัญญาณอินพุต",
     state_priming: "กำลังเตรียม",
     state_stopped: "หยุดแล้ว",
     state_error: "ผิดพลาด",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "สตรีมเสียงล้มเหลว",
     fault_resample: "การรีแซมเพิลล้มเหลว",
     fault_engine: "เอนจินเริ่มทำงานไม่ได้",
+    dropout_detected: "ตรวจพบเสียงขาดหาย",
+    raise_latency: "เพิ่มเวลาหน่วงเป็น {ms} ms",
     fault_retry: "{message} (ลองใหม่ครั้งที่ {attempt})",
 
     alert_dropouts: "เสียงขาด: underrun {underruns} ครั้ง, overrun {overruns} ครั้ง, เงียบ {seconds} วินาที",

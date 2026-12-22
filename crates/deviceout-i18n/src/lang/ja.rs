@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "設定",
     language: "言語",
     follow_system: "システムに従う",
     qq_group: "QQグループ",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "排他",
     buffer_at_target: "安定",
     restore_defaults: "既定値に戻す",
+    hint_device: "音声の出力先を選択",
+    hint_latency: "ホストから出力デバイスまでのレイテンシーを設定",
+    hint_buffer: "出力デバイスのバッファサイズを設定",
+    hint_mode: "Windows ミキサーを経由せずデバイスを占有",
     exclusive_fell_back: "排他モードを利用できないため共有モードで動作中",
     exclusive_not_allowed: "Windows の設定でこのデバイスの排他モードが許可されていないため、共有モードを使用します",
     exclusive_in_use: "デバイスが他のプログラムで使用中のため、共有モードを使用します",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "32ビット整数",
 
     state_running: "動作中",
+    no_signal: "入力信号なし",
     state_priming: "準備中",
     state_stopped: "停止",
     state_error: "エラー",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "オーディオストリームでエラーが発生しました",
     fault_resample: "リサンプリングに失敗しました",
     fault_engine: "エンジンを起動できません",
+    dropout_detected: "音切れを検出しました",
+    raise_latency: "レイテンシーを {ms} ms に変更",
     fault_retry: "{message}（{attempt} 回目の再試行）",
 
     alert_dropouts: "ドロップアウト：アンダーラン {underruns} 回、オーバーラン {overruns} 回、無音 {seconds} 秒",

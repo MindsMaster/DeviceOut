@@ -1,5 +1,6 @@
 #[derive(Debug)]
 pub struct Strings {
+    pub settings: &'static str,
     pub language: &'static str,
     pub follow_system: &'static str,
     pub qq_group: &'static str,
@@ -29,6 +30,10 @@ pub struct Strings {
     pub mode_exclusive: &'static str,
     pub buffer_at_target: &'static str,
     pub restore_defaults: &'static str,
+    pub hint_device: &'static str,
+    pub hint_latency: &'static str,
+    pub hint_buffer: &'static str,
+    pub hint_mode: &'static str,
     pub exclusive_fell_back: &'static str,
     pub exclusive_not_allowed: &'static str,
     pub exclusive_in_use: &'static str,
@@ -41,6 +46,7 @@ pub struct Strings {
     pub sample_i32: &'static str,
 
     pub state_running: &'static str,
+    pub no_signal: &'static str,
     pub state_priming: &'static str,
     pub state_stopped: &'static str,
     pub state_error: &'static str,
@@ -57,6 +63,8 @@ pub struct Strings {
     pub fault_stream: &'static str,
     pub fault_resample: &'static str,
     pub fault_engine: &'static str,
+    pub dropout_detected: &'static str,
+    pub raise_latency: &'static str,
     pub fault_retry: &'static str,
 
     pub alert_dropouts: &'static str,

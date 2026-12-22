@@ -1,6 +1,7 @@
 use crate::strings::Strings;
 
 pub static STRINGS: Strings = Strings {
+    settings: "설정",
     language: "언어",
     follow_system: "시스템 설정 따르기",
     qq_group: "QQ 그룹",
@@ -30,6 +31,10 @@ pub static STRINGS: Strings = Strings {
     mode_exclusive: "단독",
     buffer_at_target: "안정",
     restore_defaults: "기본값 복원",
+    hint_device: "오디오 출력 장치 선택",
+    hint_latency: "호스트에서 출력 장치까지의 지연 시간 설정",
+    hint_buffer: "출력 장치의 버퍼 크기 설정",
+    hint_mode: "Windows 믹서를 거치지 않고 장치를 독점 사용",
     exclusive_fell_back: "독점 모드를 사용할 수 없어 공유 모드로 동작 중",
     exclusive_not_allowed: "Windows 설정에서 이 장치의 독점 모드를 허용하지 않아 공유 모드를 사용합니다",
     exclusive_in_use: "다른 프로그램이 장치를 사용 중이어서 공유 모드를 사용합니다",
@@ -42,6 +47,7 @@ pub static STRINGS: Strings = Strings {
     sample_i32: "32비트 정수",
 
     state_running: "실행 중",
+    no_signal: "입력 신호 없음",
     state_priming: "준비 중",
     state_stopped: "중지됨",
     state_error: "오류",
@@ -58,6 +64,8 @@ pub static STRINGS: Strings = Strings {
     fault_stream: "오디오 스트림 오류",
     fault_resample: "리샘플링 실패",
     fault_engine: "엔진을 시작할 수 없습니다",
+    dropout_detected: "오디오 끊김 감지됨",
+    raise_latency: "지연 시간을 {ms} ms로 변경",
     fault_retry: "{message} ({attempt}번째 재시도)",
 
     alert_dropouts: "끊김: 언더런 {underruns}회, 오버런 {overruns}회, 무음 {seconds}초",
