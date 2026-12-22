@@ -166,9 +166,9 @@ Set-Pending
 $p = Start-Process $updater -ArgumentList '--apply-pending' -PassThru
 Assert (Wait-Until { Test-Topmost "Setup - DeviceOut $Version" } 30 20) 'the install progress stays above other windows'
 Assert ($p.WaitForExit(15000)) 'the updater exits right after starting the installer'
-Assert (Wait-Until { (Get-Version $dll) -eq $Version } 120) 'the plugin was upgraded'
+Assert (Wait-Until { Test-Log "$data\inno-setup.log" 'Reopen the host' } 120) 'the installer tells the user to reopen the host'
+Assert ((Get-Version $dll) -eq $Version) 'the plugin was upgraded'
 Assert (-not (Test-Path "$env:TEMP\deviceout-updater-1.exe")) 'copies left by older updaters are removed'
-Assert (Wait-Until { Test-Log "$data\inno-setup.log" 'Reopen the host' } 30) 'the installer tells the user to reopen the host'
 Assert (Wait-Until { Test-Topmost 'DeviceOut' } 10) 'that message stays above other windows'
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 @{ last_check = $now; last_attempt = $now; last_install_error = 'stale' } | ConvertTo-Json | Set-Content "$data\state.json"
