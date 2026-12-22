@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "请检查网络连接后重试。如果问题持续出现，请通过“问题反馈”报告。",
     update_available: "发现新版本 v{version}",
     up_to_date: "已是最新 v{version}",
+    update_manual: "需要手动更新",
+    update_manual_tip: "这份插件没有附带更新器。点击“检查更新”可打开下载页面。",
+    update_elevated: "宿主正以管理员身份运行",
+    update_elevated_tip: "宿主正以管理员身份运行。请用普通权限重新打开宿主，再更新。",
 
     report_bug: "问题反馈",
     feature_request: "功能建议",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "已保存，稍后重试",
     feedback_queue_full: "待发送反馈过多，请稍后再试",
     feedback_save_failed: "无法写入反馈：",
+    feedback_on_github: "没有更新器，无法直接发送反馈，已打开 GitHub Issues",
 
     prompt_bug_title: "问题反馈",
     prompt_feature_title: "功能建议",

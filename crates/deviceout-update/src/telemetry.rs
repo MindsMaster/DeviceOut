@@ -1,6 +1,6 @@
 use crate::schedule::within;
 use crate::ui_json::{load_ui_json, update_ui_json, UiJson};
-use crate::{outbox, spawn_updater, unix_now, Task};
+use crate::{outbox, spawn_updater, unix_now, updater_blocked, Task};
 
 pub const DEFAULT_PING_GAP_SECS: i64 = 5 * 60;
 const RETRY_GAP_SECS: i64 = 60;
@@ -24,7 +24,7 @@ pub fn set_enabled(enabled: bool) {
 }
 
 pub fn spawn_ping(version: &str) {
-    if !is_enabled() {
+    if !is_enabled() || updater_blocked().is_some() {
         return;
     }
     let now = unix_now();
@@ -37,7 +37,7 @@ pub fn spawn_ping(version: &str) {
     }) else {
         return;
     };
-    spawn_updater(&Task::Ping {
+    let _ = spawn_updater(&Task::Ping {
         plugin_version: Some(version.to_string()),
     });
 }

@@ -31,7 +31,7 @@ pub use pending::{
     clear_pending, pending_installed, pending_ready, read_manifest, write_manifest, PendingManifest,
 };
 pub use sign::{sign, verify, PUBLIC_KEYS};
-pub use spawn::spawn_updater;
+pub use spawn::{spawn_updater, updater_blocked, Blocked};
 pub use state::{load_state, save_state, State};
 pub use task::Task;
 pub use ui_json::{load_ui_json, update_ui_json, UiJson};

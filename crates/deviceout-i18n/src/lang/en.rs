@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "Check your internet connection and try again. If this keeps happening, report a bug.",
     update_available: "Update v{version} available",
     up_to_date: "Up to date v{version}",
+    update_manual: "Updates are manual",
+    update_manual_tip: "This copy has no updater. Click Check for updates to open the download page.",
+    update_elevated: "Host is running as administrator",
+    update_elevated_tip: "The host is running as administrator. Reopen it without administrator rights, then update.",
 
     report_bug: "Report a bug",
     feature_request: "Feature request",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "Saved, will retry",
     feedback_queue_full: "Too many queued feedback items; try again later",
     feedback_save_failed: "Failed to save feedback: ",
+    feedback_on_github: "This copy has no updater to send feedback, so GitHub Issues was opened instead",
 
     prompt_bug_title: "Report a bug",
     prompt_feature_title: "Feature request",

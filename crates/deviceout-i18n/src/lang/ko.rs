@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "인터넷 연결을 확인하고 다시 시도하세요. 문제가 계속되면 '문제 신고'로 알려 주세요.",
     update_available: "새 버전 v{version} 발견",
     up_to_date: "최신 버전 v{version}",
+    update_manual: "수동 업데이트 필요",
+    update_manual_tip: "이 플러그인에는 업데이트 프로그램이 없습니다. '업데이트 확인'을 누르면 다운로드 페이지가 열립니다.",
+    update_elevated: "호스트가 관리자 권한으로 실행 중",
+    update_elevated_tip: "호스트가 관리자 권한으로 실행 중입니다. 일반 권한으로 다시 연 뒤 업데이트하세요.",
 
     report_bug: "문제 신고",
     feature_request: "기능 제안",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "저장됨, 나중에 다시 시도",
     feedback_queue_full: "대기 중인 피드백이 너무 많습니다. 나중에 다시 시도하세요",
     feedback_save_failed: "피드백을 저장할 수 없음: ",
+    feedback_on_github: "업데이트 프로그램이 없어 바로 보낼 수 없으므로 GitHub Issues를 열었습니다",
 
     prompt_bug_title: "문제 신고",
     prompt_feature_title: "기능 제안",

@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "Vérifiez votre connexion Internet et réessayez. Si le problème persiste, signalez un bug.",
     update_available: "Mise à jour v{version} disponible",
     up_to_date: "À jour v{version}",
+    update_manual: "Mises à jour manuelles",
+    update_manual_tip: "Cette copie n'a pas d'outil de mise à jour. Cliquez sur « Rechercher des mises à jour » pour ouvrir la page de téléchargement.",
+    update_elevated: "Hôte lancé en administrateur",
+    update_elevated_tip: "L'hôte est lancé en tant qu'administrateur. Rouvrez-le sans droits d'administrateur, puis faites la mise à jour.",
 
     report_bug: "Signaler un bug",
     feature_request: "Proposer une fonctionnalité",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "Enregistré, nouvel essai plus tard",
     feedback_queue_full: "Trop de retours en attente ; réessayez plus tard",
     feedback_save_failed: "Impossible d'enregistrer le retour : ",
+    feedback_on_github: "Sans outil de mise à jour, l'envoi direct est impossible : GitHub Issues a été ouvert",
 
     prompt_bug_title: "Signaler un bug",
     prompt_feature_title: "Proposer une fonctionnalité",

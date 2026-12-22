@@ -1,5 +1,6 @@
 use super::*;
 use deviceout_sink::DeviceInfo;
+use deviceout_update::Blocked;
 
 struct DeviceCardHarness {
     ctx: egui::Context,
@@ -491,7 +492,7 @@ fn update_failure_tooltips_use_localized_guidance_in_every_language() {
             ..Default::default()
         };
         let (status, color, tip) =
-            update::status_text("1.1.0", None, &check_failed, false, strings);
+            update::status_text("1.1.0", None, &check_failed, None, false, strings);
         assert_eq!(status, strings.check_failed);
         assert_eq!(color, theme::RED);
         assert_eq!(tip.as_deref(), Some(strings.check_failed_tip));
@@ -503,14 +504,15 @@ fn update_failure_tooltips_use_localized_guidance_in_every_language() {
             ..check_failed
         };
         let (status, color, tip) =
-            update::status_text("1.1.0", None, &install_failed, false, strings);
+            update::status_text("1.1.0", None, &install_failed, None, false, strings);
         assert_eq!(status, strings.install_failed);
         assert_eq!(color, theme::RED);
         assert_eq!(tip.as_deref(), Some(strings.install_failed_tip));
         assert_ne!(tip.as_deref(), Some(raw_error));
         assert!(!strings.install_failed_tip.trim().is_empty());
 
-        let (status, _, tip) = update::status_text("1.1.0", None, &install_failed, true, strings);
+        let (status, _, tip) =
+            update::status_text("1.1.0", None, &install_failed, None, true, strings);
         assert_eq!(status, strings.checking_status);
         assert!(tip.is_none());
 
@@ -519,6 +521,32 @@ fn update_failure_tooltips_use_localized_guidance_in_every_language() {
             assert_ne!(strings.check_failed_tip, english.check_failed_tip);
             assert_ne!(strings.install_failed_tip, english.install_failed_tip);
         }
+    }
+}
+
+#[test]
+fn a_blocked_updater_says_why_instead_of_the_last_result() {
+    let failed = deviceout_update::State {
+        last_error: Some("offline".into()),
+        ..Default::default()
+    };
+    for lang in deviceout_i18n::Lang::ALL {
+        let s = lang.strings();
+        for (blocked, status, tip) in [
+            (Blocked::NotInstalled, s.update_manual, s.update_manual_tip),
+            (
+                Blocked::HostElevated,
+                s.update_elevated,
+                s.update_elevated_tip,
+            ),
+        ] {
+            let (text, _, hint) =
+                update::status_text("1.2.1", None, &failed, Some(blocked), false, s);
+            assert_eq!(text, status);
+            assert_eq!(hint.as_deref(), Some(tip));
+            assert!(!status.is_empty() && !tip.is_empty(), "{}", lang.tag());
+        }
+        assert!(!s.feedback_on_github.is_empty(), "{}", lang.tag());
     }
 }
 

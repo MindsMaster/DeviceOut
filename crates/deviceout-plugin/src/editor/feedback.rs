@@ -4,13 +4,15 @@ use std::time::{Duration, Instant};
 
 use deviceout_i18n::t;
 use deviceout_update::outbox::FeedbackKind;
-use deviceout_update::Task;
+use deviceout_update::{Blocked, Task};
 use nih_plug_egui::egui;
 use parking_lot::Mutex;
 
+use crate::spawn;
+
 #[cfg(windows)]
 use super::win_prompt;
-use super::{theme, widgets, EditorUi, UiState};
+use super::{note, theme, widgets, EditorUi, UiState, REPO_URL};
 
 #[derive(Default)]
 pub(super) struct Progress {
@@ -67,6 +69,11 @@ fn open(
     snap: Option<&UiState>,
     device_line: &str,
 ) {
+    if deviceout_update::updater_blocked() == Some(Blocked::NotInstalled) {
+        spawn::open_url(format!("{REPO_URL}/issues/new"));
+        note(state, t().feedback_on_github.into(), theme::TEXT_DIM);
+        return;
+    }
     #[cfg(windows)]
     {
         let diag = match kind {
@@ -128,9 +135,12 @@ fn poll_prompt(state: &mut EditorUi) {
     }
     match queue(wait.kind, message, &contact, wait.diag.take()) {
         Ok(id) => {
-            deviceout_update::spawn_updater(&Task::SendOutbox);
-            state.feedback.sending = Some((id, Instant::now()));
-            state.note = Some((Instant::now(), t().sending.into(), theme::TEXT_DIM));
+            if deviceout_update::spawn_updater(&Task::SendOutbox).is_ok() {
+                state.feedback.sending = Some((id, Instant::now()));
+                note(state, t().sending.into(), theme::TEXT_DIM);
+            } else {
+                note(state, t().saved_will_retry.into(), theme::AMBER);
+            }
         }
         Err(msg) => {
             state.feedback.sending = None;

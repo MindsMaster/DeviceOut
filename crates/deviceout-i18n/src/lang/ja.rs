@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "インターネット接続を確認して再試行してください。問題が続く場合は「不具合を報告」からお知らせください。",
     update_available: "新しいバージョン v{version} があります",
     up_to_date: "最新です v{version}",
+    update_manual: "手動での更新が必要です",
+    update_manual_tip: "このプラグインには更新プログラムが付属していません。「更新を確認」を押すとダウンロードページが開きます。",
+    update_elevated: "ホストが管理者として実行中です",
+    update_elevated_tip: "ホストが管理者として実行されています。通常の権限で開き直してから更新してください。",
 
     report_bug: "不具合を報告",
     feature_request: "機能を提案",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "保存しました。後で再送します",
     feedback_queue_full: "未送信のフィードバックが多すぎます。後でもう一度お試しください",
     feedback_save_failed: "フィードバックを保存できません：",
+    feedback_on_github: "更新プログラムがないため直接送信できません。GitHub Issues を開きました",
 
     prompt_bug_title: "不具合を報告",
     prompt_feature_title: "機能を提案",

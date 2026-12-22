@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "Revisa tu conexión a Internet e inténtalo de nuevo. Si el problema persiste, repórtalo.",
     update_available: "Actualización v{version} disponible",
     up_to_date: "Actualizado v{version}",
+    update_manual: "Actualización manual",
+    update_manual_tip: "Esta copia no incluye el actualizador. Pulsa «Buscar actualizaciones» para abrir la página de descarga.",
+    update_elevated: "El host se ejecuta como administrador",
+    update_elevated_tip: "El host se ejecuta como administrador. Vuelve a abrirlo sin permisos de administrador y actualiza.",
 
     report_bug: "Reportar un problema",
     feature_request: "Sugerir una función",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "Guardado, se reintentará",
     feedback_queue_full: "Demasiados comentarios en cola; inténtalo más tarde",
     feedback_save_failed: "No se pudo guardar el comentario: ",
+    feedback_on_github: "Sin el actualizador no se pueden enviar comentarios, así que se abrió GitHub Issues",
 
     prompt_bug_title: "Reportar un problema",
     prompt_feature_title: "Sugerir una función",

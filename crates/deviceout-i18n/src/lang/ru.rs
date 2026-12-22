@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "Проверьте подключение к интернету и повторите попытку. Если проблема сохраняется, сообщите об ошибке.",
     update_available: "Доступно обновление v{version}",
     up_to_date: "Актуальная версия v{version}",
+    update_manual: "Обновление вручную",
+    update_manual_tip: "В этой копии нет программы обновления. Нажмите «Проверить обновления», чтобы открыть страницу загрузки.",
+    update_elevated: "Хост запущен от администратора",
+    update_elevated_tip: "Хост запущен от имени администратора. Откройте его с обычными правами, затем обновите плагин.",
 
     report_bug: "Сообщить об ошибке",
     feature_request: "Предложить функцию",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "Сохранено, повторим позже",
     feedback_queue_full: "Слишком много отзывов в очереди; попробуйте позже",
     feedback_save_failed: "Не удалось сохранить отзыв: ",
+    feedback_on_github: "Без программы обновления отзыв не отправить, поэтому открыта страница GitHub Issues",
 
     prompt_bug_title: "Сообщить об ошибке",
     prompt_feature_title: "Предложить функцию",

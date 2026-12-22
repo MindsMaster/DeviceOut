@@ -2,16 +2,26 @@ use std::process::{Command, Stdio};
 
 use crate::{paths, Task};
 
-pub fn spawn_updater(task: &Task) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    NotInstalled,
+    HostElevated,
+    Failed,
+}
+
+pub fn updater_blocked() -> Option<Blocked> {
+    if !paths::updater_exe().is_file() {
+        return Some(Blocked::NotInstalled);
+    }
     // 用户可写路径不随提权宿主执行
-    if uac_elevated() {
-        return;
+    uac_elevated().then_some(Blocked::HostElevated)
+}
+
+pub fn spawn_updater(task: &Task) -> Result<(), Blocked> {
+    if let Some(blocked) = updater_blocked() {
+        return Err(blocked);
     }
-    let exe = paths::updater_exe();
-    if !exe.is_file() {
-        return;
-    }
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(paths::updater_exe());
     cmd.args(task.args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -21,7 +31,7 @@ pub fn spawn_updater(task: &Task) {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let _ = cmd.spawn();
+    cmd.spawn().map(drop).map_err(|_| Blocked::Failed)
 }
 
 #[cfg(windows)]

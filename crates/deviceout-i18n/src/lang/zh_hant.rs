@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "請檢查網路連線後重試。如果問題持續發生，請透過「回報問題」告知我們。",
     update_available: "發現新版本 v{version}",
     up_to_date: "已是最新 v{version}",
+    update_manual: "需要手動更新",
+    update_manual_tip: "這份外掛沒有附帶更新程式。點擊「檢查更新」可開啟下載頁面。",
+    update_elevated: "宿主正以系統管理員身分執行",
+    update_elevated_tip: "宿主正以系統管理員身分執行。請以一般權限重新開啟宿主，再更新。",
 
     report_bug: "回報問題",
     feature_request: "功能建議",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "已儲存，稍後重試",
     feedback_queue_full: "待傳送的回饋過多，請稍後再試",
     feedback_save_failed: "無法寫入回饋：",
+    feedback_on_github: "沒有更新程式，無法直接傳送回報，已開啟 GitHub Issues",
 
     prompt_bug_title: "回報問題",
     prompt_feature_title: "功能建議",

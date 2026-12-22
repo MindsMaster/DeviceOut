@@ -72,6 +72,10 @@ pub struct Strings {
     pub check_failed_tip: &'static str,
     pub update_available: &'static str,
     pub up_to_date: &'static str,
+    pub update_manual: &'static str,
+    pub update_manual_tip: &'static str,
+    pub update_elevated: &'static str,
+    pub update_elevated_tip: &'static str,
 
     pub report_bug: &'static str,
     pub feature_request: &'static str,
@@ -83,6 +87,7 @@ pub struct Strings {
     pub saved_will_retry: &'static str,
     pub feedback_queue_full: &'static str,
     pub feedback_save_failed: &'static str,
+    pub feedback_on_github: &'static str,
 
     pub prompt_bug_title: &'static str,
     pub prompt_feature_title: &'static str,

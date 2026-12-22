@@ -2,10 +2,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use deviceout_i18n::{fill, t, Strings};
-use deviceout_update::Task;
+use deviceout_update::{Blocked, Cmp, Task};
 use nih_plug_egui::egui;
 
-use super::{theme, widgets, EditorUi};
+use super::{note, theme, widgets, EditorUi, REPO_URL};
+use crate::spawn;
 
 const INSTALL_COOLDOWN: Duration = Duration::from_secs(30);
 const VIEW_INTERVAL: Duration = Duration::from_secs(1);
@@ -21,14 +22,18 @@ pub(super) struct Progress {
 struct View {
     pending: Option<deviceout_update::PendingManifest>,
     state: deviceout_update::State,
+    blocked: Option<Blocked>,
     read_at: Instant,
 }
 
 impl View {
     fn read() -> Self {
         Self {
-            pending: deviceout_update::pending_ready(),
+            pending: deviceout_update::pending_ready().filter(|p| {
+                deviceout_update::cmp_latest(&p.version, env!("CARGO_PKG_VERSION")) == Cmp::Newer
+            }),
             state: deviceout_update::load_state(),
+            blocked: deviceout_update::updater_blocked(),
             read_at: Instant::now(),
         }
     }
@@ -51,6 +56,7 @@ pub(super) fn row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathB
     let view = state.update.view.take().expect("refreshed above");
     let pending = view.pending.clone();
     let st = view.state.clone();
+    let blocked = view.blocked;
     state.update.view = Some(view);
     poll_busy(state, pending.is_some(), &st);
     if pending.is_none()
@@ -66,6 +72,7 @@ pub(super) fn row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathB
         current,
         pending.as_ref(),
         &st,
+        blocked,
         state.update.busy_since.is_some(),
         t(),
     );
@@ -81,7 +88,8 @@ pub(super) fn row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathB
             t().check_updates
         };
         let action_w = button_width(ui, action);
-        let install_w = if pending.is_some() {
+        let installable = pending.is_some() && blocked.is_none();
+        let install_w = if installable {
             button_width(ui, t().install) + 8.0
         } else {
             0.0
@@ -116,18 +124,13 @@ pub(super) fn row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathB
 
         ui.add_enabled_ui(!checking, |ui| {
             if widgets::outline_button(ui, action).clicked() {
-                state.update.seen_attempt = st.last_attempt;
-                state.update.busy_since = Some(Instant::now());
-                state.update.view = None;
-                spawn_check_now(bundle);
+                check_now(state, bundle, st.last_attempt);
             }
         });
-        if pending.is_some() {
+        if installable {
             ui.add_enabled_ui(state.update.install_started.is_none(), |ui| {
                 if widgets::primary_button(ui, t().install).clicked() {
-                    state.update.install_started = Some(Instant::now());
-                    state.update.view = None;
-                    deviceout_update::spawn_updater(&Task::ApplyPending);
+                    install(state);
                 }
             });
         }
@@ -146,12 +149,37 @@ fn button_width(ui: &egui::Ui, label: &str) -> f32 {
         + 24.0
 }
 
-fn spawn_check_now(bundle: Option<&PathBuf>) {
-    if let Some(path) = bundle {
-        deviceout_update::spawn_updater(&Task::Check {
-            bundle: path.clone(),
+fn check_now(state: &mut EditorUi, bundle: Option<&PathBuf>, last_attempt: Option<i64>) {
+    let started = match bundle {
+        Some(bundle) => deviceout_update::spawn_updater(&Task::Check {
+            bundle: bundle.clone(),
             now: true,
-        });
+        }),
+        None => Err(Blocked::NotInstalled),
+    };
+    state.update.view = None;
+    match started {
+        Ok(()) => {
+            state.update.seen_attempt = last_attempt;
+            state.update.busy_since = Some(Instant::now());
+        }
+        Err(blocked) => explain(state, blocked, t().check_failed),
+    }
+}
+
+fn install(state: &mut EditorUi) {
+    state.update.view = None;
+    match deviceout_update::spawn_updater(&Task::ApplyPending) {
+        Ok(()) => state.update.install_started = Some(Instant::now()),
+        Err(blocked) => explain(state, blocked, t().install_failed),
+    }
+}
+
+fn explain(state: &mut EditorUi, blocked: Blocked, failed: &str) {
+    match blocked {
+        Blocked::NotInstalled => spawn::open_url(format!("{REPO_URL}/releases/latest")),
+        Blocked::HostElevated => note(state, t().update_elevated_tip.into(), theme::AMBER),
+        Blocked::Failed => note(state, failed.into(), theme::RED),
     }
 }
 
@@ -177,11 +205,29 @@ pub(super) fn status_text(
     current: &str,
     pending: Option<&deviceout_update::PendingManifest>,
     st: &deviceout_update::State,
+    blocked: Option<Blocked>,
     busy: bool,
     t: &Strings,
 ) -> (String, egui::Color32, Option<String>) {
     if busy {
         return (t.checking_status.into(), theme::TEXT_DIM, None);
+    }
+    match blocked {
+        Some(Blocked::NotInstalled) => {
+            return (
+                t.update_manual.into(),
+                theme::TEXT_DIM,
+                Some(t.update_manual_tip.into()),
+            );
+        }
+        Some(Blocked::HostElevated) => {
+            return (
+                t.update_elevated.into(),
+                theme::AMBER,
+                Some(t.update_elevated_tip.into()),
+            );
+        }
+        Some(Blocked::Failed) | None => {}
     }
     if let Some(pending) = pending {
         return (
@@ -206,21 +252,21 @@ pub(super) fn status_text(
     }
     if let Some(latest) = st.last_latest.as_deref() {
         match deviceout_update::cmp_latest(latest, current) {
-            deviceout_update::Cmp::Newer => {
+            Cmp::Newer => {
                 return (
                     fill(t.update_available, &[("version", latest)]),
                     theme::AMBER,
                     None,
                 );
             }
-            deviceout_update::Cmp::EqualOrOlder => {
+            Cmp::EqualOrOlder => {
                 return (
                     fill(t.up_to_date, &[("version", current)]),
                     theme::TEXT_DIM,
                     None,
                 );
             }
-            deviceout_update::Cmp::Invalid => {}
+            Cmp::Invalid => {}
         }
     }
     (format!("v{current}"), theme::TEXT_DIM, None)

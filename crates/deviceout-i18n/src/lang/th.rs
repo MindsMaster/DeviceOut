@@ -73,6 +73,10 @@ pub static STRINGS: Strings = Strings {
     check_failed_tip: "ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองอีกครั้ง หากยังพบปัญหา โปรดรายงานปัญหา",
     update_available: "มีเวอร์ชันใหม่ v{version}",
     up_to_date: "เป็นเวอร์ชันล่าสุด v{version}",
+    update_manual: "ต้องอัปเดตด้วยตนเอง",
+    update_manual_tip: "ปลั๊กอินชุดนี้ไม่มีตัวอัปเดต กด \"ตรวจหาอัปเดต\" เพื่อเปิดหน้าดาวน์โหลด",
+    update_elevated: "โฮสต์กำลังทำงานในฐานะผู้ดูแลระบบ",
+    update_elevated_tip: "โฮสต์กำลังทำงานในฐานะผู้ดูแลระบบ โปรดเปิดใหม่ด้วยสิทธิ์ปกติแล้วจึงอัปเดต",
 
     report_bug: "รายงานปัญหา",
     feature_request: "เสนอฟีเจอร์",
@@ -84,6 +88,7 @@ pub static STRINGS: Strings = Strings {
     saved_will_retry: "บันทึกแล้ว จะลองส่งใหม่ภายหลัง",
     feedback_queue_full: "มีความคิดเห็นรอส่งมากเกินไป โปรดลองใหม่ภายหลัง",
     feedback_save_failed: "บันทึกความคิดเห็นไม่ได้: ",
+    feedback_on_github: "ไม่มีตัวอัปเดตจึงส่งความคิดเห็นโดยตรงไม่ได้ ระบบได้เปิด GitHub Issues แล้ว",
 
     prompt_bug_title: "รายงานปัญหา",
     prompt_feature_title: "เสนอฟีเจอร์",
