@@ -14,6 +14,7 @@ const LINK_X: f32 = 150.0;
 const LINK_Y: f32 = 78.0;
 const LINK_REACH: f32 = 24.0;
 const LINK_GRAB: std::ops::Range<f32> = 58.0..250.0;
+pub(super) const STRIP_BOTTOM: f32 = 304.0;
 pub(super) const DEVICE_SWAP_S: f64 = 0.42;
 
 impl Panel {
@@ -206,7 +207,7 @@ impl Panel {
                 },
             );
             let height = (text.rect.height() + 8.0).max(38.0);
-            let area = rect(62.0, 304.0 - height, 636.0, height);
+            let area = rect(62.0, STRIP_BOTTOM - height, 636.0, height);
             let middle = area.center().y;
             let turn = draw::about(area, Align2::CENTER_CENTER, pose.scale, pose.shift);
             group(ui, pose.alpha, turn, |ui| {

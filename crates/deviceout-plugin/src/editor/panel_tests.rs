@@ -416,6 +416,26 @@ fn arrow_keys_step_the_focused_ruler() {
 }
 
 #[test]
+fn the_ruler_tip_leaves_the_alert_readable() {
+    let mut stage = stage();
+    let alert = "alert";
+    stage.alert = Some(Alert {
+        tone: draw::AMBER,
+        text: alert.into(),
+        action: None,
+        dismiss: true,
+    });
+    stage.point(RULER_MIDDLE);
+    stage.wait(1.0);
+    let place = |text: &str| {
+        let texts = stage.top_texts();
+        let found = texts.iter().find(|t| t.galley.job.text == text);
+        bounds(found.unwrap())
+    };
+    assert!(place(stage.lang.strings().hint_latency).top() > place(alert).bottom() + 40.0);
+}
+
+#[test]
 fn a_double_click_restores_the_default_or_the_floor() {
     let mut stage = stage();
     stage.click(RULER_MIDDLE);

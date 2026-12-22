@@ -7,6 +7,7 @@ use nih_plug_egui::egui::{
 use crate::editor::draw::{self, medium, regular, white, Lines, Surface};
 use crate::editor::motion::{Ease, Tween};
 
+use super::stage::STRIP_BOTTOM;
 use super::{icon, Label, Panel, Tip, Touch, View, SWAP_MS};
 
 const TIP_AFTER_S: f64 = 0.5;
@@ -202,8 +203,11 @@ impl Panel {
         );
         let size = vec2(draw::width(&text) + 18.0, text.rect.height() + 10.0);
         let x = (tip.rect.center().x - size.x / 2.0).clamp(8.0, 752.0 - size.x);
-        let y = if tip.rect.top() > 90.0 {
-            tip.rect.top() - size.y - 8.0
+        let above = tip.rect.top() - size.y - 8.0;
+        let on_strip =
+            self.strip.live().is_some() && above < STRIP_BOTTOM && tip.rect.top() > STRIP_BOTTOM;
+        let y = if tip.rect.top() > 90.0 && !on_strip {
+            above
         } else {
             tip.rect.bottom() + 6.0
         };
