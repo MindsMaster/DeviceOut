@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use deviceout_core::{DriftController, DriftResampler, DriftTuning, RingConsumer, RingLimit};
+use deviceout_core::{
+    level_clock_s, DriftController, DriftResampler, DriftTuning, LevelHistory, LevelMeter,
+    RingConsumer, RingLimit,
+};
 use deviceout_sink::{AudioSink, SinkError, StreamFormat};
 
 use crate::error::{EngineError, Fault};
@@ -27,6 +30,7 @@ pub struct EngineConfig {
     pub tuning: DriftTuning,
     pub trace_path: Option<std::path::PathBuf>,
     pub host_drops: Option<&'static AtomicU64>,
+    pub levels: Arc<LevelHistory>,
 }
 
 impl Default for EngineConfig {
@@ -43,6 +47,7 @@ impl Default for EngineConfig {
             initial_drift_ppm: 0.0,
             trace_path: None,
             host_drops: None,
+            levels: Arc::default(),
             prime_timeout_s: 5.0,
             tuning: DriftTuning::default(),
         }
@@ -447,6 +452,8 @@ pub(crate) struct Worker<S: AudioSink> {
     target_frames: f64,
     settle: SettleWatch,
     trace: TraceHeader,
+    meter: LevelMeter,
+    levels: Arc<LevelHistory>,
 }
 
 impl<S: AudioSink> Worker<S> {
@@ -539,6 +546,8 @@ impl<S: AudioSink> Worker<S> {
             target_frames,
             settle: SettleWatch::new(settle_wait(config), config.initial_drift_ppm),
             trace,
+            meter: LevelMeter::new(sink_rate),
+            levels: Arc::clone(&config.levels),
         })
     }
 
@@ -573,6 +582,10 @@ impl<S: AudioSink> Worker<S> {
                 .process(&self.pull_buf[..samples], &mut self.out_buf)?;
 
             let report = self.sink.write(&self.out_buf)?;
+            let heard_at_s =
+                level_clock_s() + report.queued_frames as f64 / f64::from(self.format.sample_rate);
+            self.meter
+                .record(&self.out_buf, self.channels, heard_at_s, &self.levels);
 
             if period == 0 {
                 waited_s += self.dt_s;

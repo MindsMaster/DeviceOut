@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use deviceout_core::{ring, RingProducer};
+use deviceout_core::{level_clock_s, ring, RingProducer, LEVEL_BLOCK_S};
 use deviceout_engine::{start_with, EngineConfig, EngineHandle, EngineState, FaultKind, SourceBus};
 use deviceout_sink::{AudioSink, SampleFormat, SinkError, StreamFormat, WriteReport};
 
@@ -241,6 +241,20 @@ fn two_tracks_reach_the_device_as_one_summed_stream() {
     assert_eq!(h.bus.joined(), 2);
     assert_eq!(h.bus.live(), 2);
     assert_eq!(h.opens.load(Ordering::SeqCst), 1, "两路各开了一次设备");
+}
+
+#[test]
+fn the_level_history_shows_what_the_device_was_given() {
+    let h = Harness::new();
+    let config = config();
+    let levels = Arc::clone(&config.levels);
+    let heard = || levels.at((level_clock_s() - levels.origin_s()) / LEVEL_BLOCK_S);
+    let engine = start_with(Arc::clone(&h.bus), config, h.opener(2, |_| Ok(None)));
+
+    let pump = h.pump(0.5);
+    assert!(wait_for(&engine, Duration::from_secs(3), |_| heard() > 0.9));
+    drop(pump);
+    assert!(wait_for(&engine, Duration::from_secs(3), |_| heard() < 0.05));
 }
 
 #[test]
