@@ -9,6 +9,8 @@ fn main() -> nih_plug_xtask::Result<()> {
         Some("install") => install::install(&args[1..]),
         Some("uninstall") => install::uninstall(&args[1..]),
         Some("package") => package::package(&args[1..]),
+        Some("sign") => publish::sign(),
+        Some("upload") => publish::upload(&args[1..]),
         Some("help" | "--help" | "-h") => {
             print_usage();
             Ok(())
@@ -31,10 +33,11 @@ fn print_usage() {
   install --source <包路径>  指定 .vst3 包
 
 发布
-  package                    构建并编出安装包、.vst3 压缩包、SHA256SUMS.txt 和 feed
+  package                    构建并编出安装包、.vst3 压缩包和 SHA256SUMS.txt
   package --no-build         用现有产物
-  package --no-feed          跳过 feed 和签名（无需私钥）
-  package --upload           按序 PUT 到 Nexus raw-releases
+  sign                       给 packaging/out 里的安装包生成并签名 feed
+  upload --check             只核对文件、签名和凭证
+  upload                     把核对过的文件按序 PUT 到 Nexus raw-releases
 
 卸载
   uninstall                  用户级

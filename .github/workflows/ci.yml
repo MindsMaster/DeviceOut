@@ -46,7 +46,7 @@ jobs:
             ~/.cargo/git
             target
           key: package-${{ hashFiles('Cargo.lock') }}
-      - run: cargo xtask package --no-feed
+      - run: cargo xtask package
       - name: Installer smoke test
         shell: pwsh
         run: |

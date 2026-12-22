@@ -6,11 +6,19 @@ use anyhow::{bail, Context, Result};
 
 use deviceout_update::BUNDLE_NAME;
 
-use crate::publish;
-
 const ISS_RELATIVE: &str = "packaging/deviceout.iss";
 const PACKAGE: &str = "deviceout-plugin";
 const UPDATER: &str = "deviceout-updater";
+pub(crate) const OUT_DIR: &str = "packaging/out";
+pub(crate) const SUMS_NAME: &str = "SHA256SUMS.txt";
+
+pub(crate) fn setup_name(version: &str) -> String {
+    format!("DeviceOut-Setup-{version}.exe")
+}
+
+pub(crate) fn zip_name(version: &str) -> String {
+    format!("DeviceOut-{version}-vst3.zip")
+}
 
 fn find_iscc() -> Option<PathBuf> {
     if let Ok(output) = Command::new("ISCC.exe").arg("/?").output() {
@@ -60,11 +68,6 @@ pub fn package(args: &[String]) -> Result<()> {
         bail!("版本号必须是纯 major.minor.patch，当前为 {version}");
     }
     let skip_build = args.iter().any(|a| a == "--no-build");
-    let skip_feed = args.iter().any(|a| a == "--no-feed");
-    let upload = args.iter().any(|a| a == "--upload");
-    if skip_feed && upload {
-        bail!("--upload 需要 feed，不能和 --no-feed 同时给");
-    }
 
     println!("DeviceOut {version} - 安装包");
 
@@ -124,34 +127,21 @@ pub fn package(args: &[String]) -> Result<()> {
         bail!("Inno Setup 编译失败（退出码 {:?}）", status.code());
     }
 
-    let out_dir = Path::new("packaging").join("out");
-    let setup = out_dir.join(format!("DeviceOut-Setup-{version}.exe"));
+    let out_dir = Path::new(OUT_DIR);
+    let setup = out_dir.join(setup_name(version));
     if !setup.is_file() {
         bail!("Inno 成功，但找不到产物：{}", setup.display());
     }
-    let zip = out_dir.join(format!("DeviceOut-{version}-vst3.zip"));
+    let zip = out_dir.join(zip_name(version));
     write_zip(&bundle, &zip)?;
     let sums = checksums(&[&setup, &zip])?;
-    fs::write(out_dir.join("SHA256SUMS.txt"), &sums)?;
+    fs::write(out_dir.join(SUMS_NAME), &sums)?;
 
     println!();
     for path in [&setup, &zip] {
         println!("{}（{} 字节）", path.display(), fs::metadata(path)?.len());
     }
     print!("{sums}");
-
-    if skip_feed {
-        println!("跳过 feed 和签名（--no-feed）");
-        return Ok(());
-    }
-    let (json_path, sig_path) = write_feed(&setup, version)?;
-    println!("feed：{}", json_path.display());
-    println!("sig：{}", sig_path.display());
-
-    if upload {
-        publish::upload(&setup, &sig_path, &json_path)?;
-        println!("已上传 latest.json -> raw-releases");
-    }
 
     Ok(())
 }
@@ -176,7 +166,7 @@ fn write_zip(bundle: &Path, zip: &Path) -> Result<()> {
 }
 
 /// 格式与 sha256sum 的输出一致
-fn checksums(files: &[&Path]) -> Result<String> {
+pub(crate) fn checksums(files: &[&Path]) -> Result<String> {
     let mut out = String::new();
     for path in files {
         let sha = deviceout_update::sha256_file(path)
@@ -188,46 +178,6 @@ fn checksums(files: &[&Path]) -> Result<String> {
         out.push_str(&format!("{sha}  {name}\n"));
     }
     Ok(out)
-}
-
-fn write_feed(setup: &Path, version: &str) -> Result<(PathBuf, PathBuf)> {
-    let sha = deviceout_update::sha256_file(setup).context("sha256 setup")?;
-    let file_name = setup
-        .file_name()
-        .and_then(|n| n.to_str())
-        .context("setup filename")?;
-    let url = format!("https://repo.azuramc.cc/repository/raw-public/deviceout/{file_name}");
-    let feed = deviceout_update::Feed {
-        version: version.to_string(),
-        sha256: sha,
-        url,
-    };
-    let bytes = serde_json::to_vec_pretty(&feed)?;
-    deviceout_update::parse_feed(&bytes).map_err(|e| anyhow::anyhow!(e))?;
-    let key = load_sign_key()?;
-    let sig = deviceout_update::sign(&key, &bytes);
-
-    let json_path = Path::new("packaging").join("out").join("latest.json");
-    let sig_path = Path::new("packaging").join("out").join("latest.json.sig");
-    fs::write(&json_path, &bytes)?;
-    fs::write(&sig_path, sig)?;
-    Ok((json_path, sig_path))
-}
-
-fn load_sign_key() -> Result<[u8; 32]> {
-    let raw = if let Ok(v) = std::env::var("DEVICEOUT_SIGN_KEY") {
-        v
-    } else {
-        fs::read_to_string("packaging/keys/primary.hex")
-            .context("缺少 DEVICEOUT_SIGN_KEY 或 packaging/keys/primary.hex")?
-    };
-    let bytes = deviceout_update::parse_hex(raw.trim()).context("sign key 不是 hex")?;
-    if bytes.len() != 32 {
-        bail!("sign key 必须是 32 字节");
-    }
-    let mut arr = [0u8; 32];
-    arr.copy_from_slice(&bytes);
-    Ok(arr)
 }
 
 #[cfg(test)]
