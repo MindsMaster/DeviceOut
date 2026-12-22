@@ -6,7 +6,7 @@ use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use parking_lot::RwLock;
 
-use deviceout_engine::{EngineConfig, EngineState, Fault};
+use deviceout_engine::EngineConfig;
 use deviceout_update::Task;
 
 mod devices;
@@ -230,28 +230,4 @@ fn kick_updater() {
             deviceout_update::spawn_updater(&Task::SendOutbox);
         }
     });
-}
-
-pub(crate) struct UiState {
-    pub state: EngineState,
-    pub error: Option<Fault>,
-    pub fill_fraction: f64,
-    pub target_fraction: f64,
-    pub capacity_frames: u64,
-    pub target_frames: f64,
-    pub min_target_frames: u64,
-    pub exclusive: bool,
-    pub drift_ppm: Option<f64>,
-    pub raw_drift_ppm: f64,
-    pub underruns: u64,
-    pub overruns: u64,
-    pub dropout_seconds: f64,
-    pub clamp_events: u64,
-    pub sink_rate_hz: f64,
-    pub period_frames: u64,
-    pub min_period_frames: u64,
-    pub latency_ms: f64,
-    pub device_starvations: u64,
-    pub reconnects: u64,
-    pub frames_discarded: u64,
 }

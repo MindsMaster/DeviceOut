@@ -1,35 +1,31 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, egui};
-use parking_lot::Mutex;
 
-use deviceout_engine::{Fault, FaultKind};
+use deviceout_engine::{EngineState, Fault, FaultKind};
 use deviceout_i18n::{fill, t, Strings};
 use deviceout_sink::{SampleFormat, StreamFormat};
-use deviceout_update::outbox::FeedbackKind;
-use deviceout_update::Task;
 
 use crate::{
-    spawn, DeviceOutParams, Devices, EngineController, UiState, DEFAULT_QUEUE_PERIODS,
-    DEFAULT_TARGET_MS, MAX_TARGET_MS, QUEUE_PERIOD_STEPS, TARGET_MS_STEPS,
+    spawn, DeviceOutParams, Devices, EngineController, DEFAULT_QUEUE_PERIODS, DEFAULT_TARGET_MS,
+    MAX_TARGET_MS, QUEUE_PERIOD_STEPS, TARGET_MS_STEPS,
 };
 use deviceout_engine::ASSUMED_PERIOD_MS;
 
+mod feedback;
 mod fonts;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod update;
 mod widgets;
 #[cfg(windows)]
 mod win_prompt;
 
 type SharedDevices = Arc<Devices>;
-
-const INSTALL_BUTTON_COOLDOWN: Duration = Duration::from_secs(30);
-const UPDATE_VIEW_INTERVAL: Duration = Duration::from_secs(1);
 
 const MS: &str = "ms";
 const PPM: &str = "ppm";
@@ -50,55 +46,49 @@ pub(crate) struct Wiring {
     pub devices: SharedDevices,
 }
 
-type PromptResult = Arc<Mutex<Option<Option<(String, String)>>>>;
-
-struct PromptWait {
-    kind: FeedbackKind,
-    diag: Option<String>,
-    done: PromptResult,
-    #[cfg(windows)]
-    window: win_prompt::PromptWindow,
-    #[cfg(windows)]
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-#[cfg(windows)]
-impl Drop for PromptWait {
-    fn drop(&mut self) {
-        win_prompt::close_prompt(&self.window);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
+struct UiState {
+    state: EngineState,
+    error: Option<Fault>,
+    fill_fraction: f64,
+    target_fraction: f64,
+    capacity_frames: u64,
+    target_frames: f64,
+    min_target_frames: u64,
+    exclusive: bool,
+    drift_ppm: Option<f64>,
+    raw_drift_ppm: f64,
+    underruns: u64,
+    overruns: u64,
+    dropout_seconds: f64,
+    clamp_events: u64,
+    sink_rate_hz: f64,
+    period_frames: u64,
+    min_period_frames: u64,
+    latency_ms: f64,
+    device_starvations: u64,
+    reconnects: u64,
+    frames_discarded: u64,
 }
 
 struct EditorUi {
-    update_view: Option<UpdateView>,
-    install_started: Option<Instant>,
-    check_busy_since: Option<Instant>,
-    check_mark_attempt: Option<i64>,
-    prompt_wait: Option<PromptWait>,
+    update: update::Progress,
+    feedback: feedback::Progress,
     telemetry_opt_in: bool,
     tab: usize,
     target_drag: Option<u32>,
     queue_drag: Option<u32>,
-    send_watch: Option<(String, Instant)>,
     note: Option<(Instant, String, egui::Color32)>,
 }
 
 impl Default for EditorUi {
     fn default() -> Self {
         Self {
-            update_view: None,
-            install_started: None,
-            check_busy_since: None,
-            check_mark_attempt: None,
-            prompt_wait: None,
+            update: update::Progress::default(),
+            feedback: feedback::Progress::default(),
             telemetry_opt_in: deviceout_update::telemetry::is_enabled(),
             tab: 0,
             target_drag: None,
             queue_drag: None,
-            send_watch: None,
             note: None,
         }
     }
@@ -148,7 +138,7 @@ fn body(
     }
 
     if let Some((at, text, color)) = state.note.as_ref() {
-        let keep = state.send_watch.is_some() || at.elapsed() < Duration::from_secs(4);
+        let keep = state.feedback.sending.is_some() || at.elapsed() < Duration::from_secs(4);
         if keep {
             widgets::toast(ui.ctx(), text, *color);
         }
@@ -537,11 +527,10 @@ fn about_pane(
     snap: Option<&UiState>,
     w: &Wiring,
 ) {
-    poll_prompt(state);
-    poll_send(state);
+    feedback::poll(state);
     theme::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        update_row(ui, state, bundle);
+        update::row(ui, state, bundle);
         widgets::row_divider(ui);
         language_row(ui);
         widgets::row_divider(ui);
@@ -549,7 +538,7 @@ fn about_pane(
     });
     ui.add_space(8.0);
     let line = device_line(w);
-    feedback_row(ui, state, bundle.map(|p| p.as_path()), snap, &line);
+    feedback::row(ui, state, bundle.map(|p| p.as_path()), snap, &line);
 }
 
 fn language_row(ui: &mut egui::Ui) {
@@ -720,395 +709,4 @@ fn idle_section(ui: &mut egui::Ui) {
         );
         ui.add_space(12.0);
     });
-}
-
-struct UpdateView {
-    pending: Option<deviceout_update::PendingManifest>,
-    state: deviceout_update::State,
-    read_at: Instant,
-}
-
-impl UpdateView {
-    fn read() -> Self {
-        Self {
-            pending: deviceout_update::pending_ready(),
-            state: deviceout_update::load_state(),
-            read_at: Instant::now(),
-        }
-    }
-}
-
-fn refresh_update_view(state: &mut EditorUi) {
-    let stale = state
-        .update_view
-        .as_ref()
-        .is_none_or(|v| v.read_at.elapsed() >= UPDATE_VIEW_INTERVAL);
-    if stale {
-        state.update_view = Some(UpdateView::read());
-    }
-}
-
-fn update_row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathBuf>) {
-    let current = env!("CARGO_PKG_VERSION");
-    refresh_update_view(state);
-    let view = state.update_view.take().expect("refreshed above");
-    let pending = view.pending.clone();
-    let st = view.state.clone();
-    state.update_view = Some(view);
-    poll_check_busy(state, pending.is_some(), &st);
-    if pending.is_none()
-        || state
-            .install_started
-            .is_some_and(|t| t.elapsed() >= INSTALL_BUTTON_COOLDOWN)
-    {
-        state.install_started = None;
-    }
-
-    let (status, color, tip) = update_status_text(
-        current,
-        pending.as_ref(),
-        &st,
-        state.check_busy_since.is_some(),
-        t(),
-    );
-
-    let tooltip_width = ui.available_width();
-    ui.horizontal(|ui| {
-        ui.set_min_height(44.0);
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let checking = state.check_busy_since.is_some();
-        let action = if checking {
-            t().checking
-        } else {
-            t().check_updates
-        };
-        let action_w = button_width(ui, action);
-        let install_w = if pending.is_some() {
-            button_width(ui, t().install) + 8.0
-        } else {
-            0.0
-        };
-        let left_w = (ui.available_width() - action_w - install_w).max(48.0);
-
-        ui.allocate_ui_with_layout(
-            egui::Vec2::new(left_w, 30.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(left_w);
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::Vec2::new(10.0, 14.0), egui::Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.0, color);
-                let label = ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&status)
-                            .size(11.5)
-                            .color(theme::TEXT_DIM),
-                    )
-                    .truncate(),
-                );
-                if let Some(tip) = tip {
-                    label.on_hover_ui(|ui| {
-                        ui.set_max_width(tooltip_width);
-                        ui.add(egui::Label::new(tip).wrap());
-                    });
-                }
-            },
-        );
-
-        ui.add_enabled_ui(!checking, |ui| {
-            if widgets::outline_button(ui, action).clicked() {
-                state.check_mark_attempt = st.last_attempt;
-                state.check_busy_since = Some(Instant::now());
-                state.update_view = None;
-                spawn_check_now(bundle);
-            }
-        });
-        if pending.is_some() {
-            ui.add_enabled_ui(state.install_started.is_none(), |ui| {
-                if widgets::primary_button(ui, t().install).clicked() {
-                    state.install_started = Some(Instant::now());
-                    state.update_view = None;
-                    deviceout_update::spawn_updater(&Task::ApplyPending);
-                }
-            });
-        }
-    });
-}
-
-fn button_width(ui: &egui::Ui, label: &str) -> f32 {
-    ui.painter()
-        .layout_no_wrap(
-            label.to_string(),
-            egui::FontId::proportional(12.5),
-            theme::TEXT,
-        )
-        .size()
-        .x
-        + 24.0
-}
-
-fn spawn_check_now(bundle: Option<&PathBuf>) {
-    if let Some(path) = bundle {
-        deviceout_update::spawn_updater(&Task::Check {
-            bundle: path.clone(),
-            now: true,
-        });
-    }
-}
-
-fn poll_check_busy(state: &mut EditorUi, has_pending: bool, st: &deviceout_update::State) {
-    let Some(started) = state.check_busy_since else {
-        return;
-    };
-    let elapsed = started.elapsed();
-    let ran = st.last_attempt.is_some() && st.last_attempt != state.check_mark_attempt;
-    let finished = has_pending
-        || (ran && st.last_error.is_some())
-        || (ran
-            && st
-                .last_check
-                .zip(st.last_attempt)
-                .is_some_and(|(check, attempt)| check >= attempt));
-    if (finished && elapsed >= Duration::from_millis(400)) || elapsed >= Duration::from_secs(60) {
-        state.check_busy_since = None;
-    }
-}
-
-fn update_status_text(
-    current: &str,
-    pending: Option<&deviceout_update::PendingManifest>,
-    st: &deviceout_update::State,
-    busy: bool,
-    t: &Strings,
-) -> (String, egui::Color32, Option<String>) {
-    if busy {
-        return (t.checking_status.into(), theme::TEXT_DIM, None);
-    }
-    if let Some(pending) = pending {
-        return (
-            fill(t.update_ready, &[("version", &pending.version)]),
-            theme::AMBER,
-            Some(t.update_ready_tip.into()),
-        );
-    }
-    if st.last_install_error.is_some() {
-        return (
-            t.install_failed.into(),
-            theme::RED,
-            Some(t.install_failed_tip.into()),
-        );
-    }
-    if st.last_error.is_some() {
-        return (
-            t.check_failed.into(),
-            theme::RED,
-            Some(t.check_failed_tip.into()),
-        );
-    }
-    if let Some(latest) = st.last_latest.as_deref() {
-        match deviceout_update::cmp_latest(latest, current) {
-            deviceout_update::Cmp::Newer => {
-                return (
-                    fill(t.update_available, &[("version", latest)]),
-                    theme::AMBER,
-                    None,
-                );
-            }
-            deviceout_update::Cmp::EqualOrOlder => {
-                return (
-                    fill(t.up_to_date, &[("version", current)]),
-                    theme::TEXT_DIM,
-                    None,
-                );
-            }
-            deviceout_update::Cmp::Invalid => {}
-        }
-    }
-    (format!("v{current}"), theme::TEXT_DIM, None)
-}
-
-fn feedback_row(
-    ui: &mut egui::Ui,
-    state: &mut EditorUi,
-    bundle: Option<&Path>,
-    snap: Option<&UiState>,
-    device_line: &str,
-) {
-    let waiting = state.prompt_wait.is_some();
-    ui.add_enabled_ui(!waiting, |ui| {
-        ui.columns(2, |cols| {
-            if widgets::outline_button_fill(&mut cols[0], t().report_bug).clicked() {
-                open_feedback(state, FeedbackKind::Bug, bundle, snap, device_line);
-            }
-            if widgets::outline_button_fill(&mut cols[1], t().feature_request).clicked() {
-                open_feedback(state, FeedbackKind::Feature, bundle, snap, device_line);
-            }
-        });
-    });
-}
-
-fn open_feedback(
-    state: &mut EditorUi,
-    kind: FeedbackKind,
-    bundle: Option<&Path>,
-    snap: Option<&UiState>,
-    device_line: &str,
-) {
-    #[cfg(windows)]
-    {
-        let diag = match kind {
-            FeedbackKind::Bug => Some(compose_diag(bundle, snap, device_line)),
-            FeedbackKind::Feature => None,
-        };
-        let done = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&done);
-        let window: win_prompt::PromptWindow = Arc::default();
-        let window_for_thread = Arc::clone(&window);
-        let is_bug = kind == FeedbackKind::Bug;
-        let thread = std::thread::Builder::new()
-            .name("deviceout-feedback".into())
-            .spawn(move || {
-                let result = win_prompt::run_feedback(is_bug, &window_for_thread);
-                *slot.lock() = Some(result);
-            });
-        let Ok(thread) = thread else {
-            state.note = Some((
-                Instant::now(),
-                t().feedback_window_failed.into(),
-                theme::RED,
-            ));
-            return;
-        };
-        state.prompt_wait = Some(PromptWait {
-            kind,
-            diag,
-            done,
-            window,
-            thread: Some(thread),
-        });
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (state, kind, bundle, snap, device_line);
-    }
-}
-
-fn poll_prompt(state: &mut EditorUi) {
-    let Some(wait) = state.prompt_wait.as_ref() else {
-        return;
-    };
-    let Some(result) = wait.done.lock().take() else {
-        return;
-    };
-    let mut wait = state.prompt_wait.take().expect("checked above");
-    let Some((message, contact)) = result else {
-        return;
-    };
-    let message = message.trim();
-    if message.is_empty() {
-        return;
-    }
-    match queue_feedback(wait.kind, message, &contact, wait.diag.take()) {
-        Ok(id) => {
-            deviceout_update::spawn_updater(&Task::SendOutbox);
-            state.send_watch = Some((id, Instant::now()));
-            state.note = Some((Instant::now(), t().sending.into(), theme::TEXT_DIM));
-        }
-        Err(msg) => {
-            state.send_watch = None;
-            state.note = Some((Instant::now(), msg, theme::RED));
-        }
-    }
-}
-
-fn poll_send(state: &mut EditorUi) {
-    let Some((id, since)) = state.send_watch.as_ref() else {
-        return;
-    };
-    let id = id.clone();
-    let elapsed = since.elapsed();
-    if outbox_file(&deviceout_update::sent_dir(), &id).is_file() {
-        state.send_watch = None;
-        state.note = Some((Instant::now(), t().sent.into(), theme::GREEN));
-        return;
-    }
-    if outbox_file(&deviceout_update::failed_dir(), &id).is_file() {
-        state.send_watch = None;
-        state.note = Some((Instant::now(), t().send_failed.into(), theme::RED));
-        return;
-    }
-    if elapsed >= Duration::from_secs(25) {
-        state.send_watch = None;
-        state.note = Some((Instant::now(), t().saved_will_retry.into(), theme::AMBER));
-    }
-}
-
-fn outbox_file(dir: &std::path::Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.json"))
-}
-
-fn session_diag(snap: Option<&UiState>, device_line: &str) -> String {
-    let Some(s) = snap else {
-        return format!("engine=idle\noutput_device={device_line}");
-    };
-    let drift = s
-        .drift_ppm
-        .map(|v| format!("{v:.1}"))
-        .unwrap_or_else(|| format!("raw {:.1}", s.raw_drift_ppm));
-    format!(
-        "output_device={device_line}\nengine_state={:?}\nfill={:.1}%\nunderruns={}\noverruns={}\ndevice_starvations={}\ndropout_s={:.2}\nreconnects={}\nframes_discarded={}\nclamp={}\nlatency_ms={:.1}\ndrift_ppm={}\nring_frames={}\ntarget_frames={:.0}\nmin_target_frames={}\nexclusive={}\nperiod_frames={}\nsink_hz={:.0}\nengine_error={}",
-        s.state,
-        s.fill_fraction * 100.0,
-        s.underruns,
-        s.overruns,
-        s.device_starvations,
-        s.dropout_seconds,
-        s.reconnects,
-        s.frames_discarded,
-        s.clamp_events,
-        s.latency_ms,
-        drift,
-        s.capacity_frames,
-        s.target_frames,
-        s.min_target_frames,
-        s.exclusive,
-        s.period_frames,
-        s.sink_rate_hz,
-        deviceout_update::sanitize_user_paths(
-            s.error.as_ref().map_or("none", |fault| fault.detail.as_str())
-        ),
-    )
-}
-
-fn compose_diag(bundle: Option<&Path>, snap: Option<&UiState>, device_line: &str) -> String {
-    let base = deviceout_update::build_diagnostics(bundle, env!("CARGO_PKG_VERSION"));
-    format!(
-        "{base}\n--- session ---\n{}",
-        session_diag(snap, device_line)
-    )
-}
-
-fn queue_feedback(
-    kind: FeedbackKind,
-    message: &str,
-    contact: &str,
-    diag: Option<String>,
-) -> Result<String, String> {
-    let pending = deviceout_update::list_json(&deviceout_update::outbox_dir()).len();
-    if pending >= deviceout_update::OUTBOX_CAP {
-        return Err(t().feedback_queue_full.into());
-    }
-    let contact = Some(contact.trim().to_string()).filter(|c| !c.is_empty());
-    let item = deviceout_update::new_outbox_item(
-        kind,
-        message.to_string(),
-        contact,
-        diag,
-        env!("CARGO_PKG_VERSION").to_string(),
-    )
-    .map_err(|e| format!("{}{e}", t().feedback_save_failed))?;
-    deviceout_update::save_item(&deviceout_update::outbox_dir(), &item)
-        .map_err(|e| format!("{}{e}", t().feedback_save_failed))?;
-    Ok(item.id)
 }

@@ -490,7 +490,8 @@ fn update_failure_tooltips_use_localized_guidance_in_every_language() {
             last_error: Some(raw_error.into()),
             ..Default::default()
         };
-        let (status, color, tip) = update_status_text("1.1.0", None, &check_failed, false, strings);
+        let (status, color, tip) =
+            update::status_text("1.1.0", None, &check_failed, false, strings);
         assert_eq!(status, strings.check_failed);
         assert_eq!(color, theme::RED);
         assert_eq!(tip.as_deref(), Some(strings.check_failed_tip));
@@ -502,14 +503,14 @@ fn update_failure_tooltips_use_localized_guidance_in_every_language() {
             ..check_failed
         };
         let (status, color, tip) =
-            update_status_text("1.1.0", None, &install_failed, false, strings);
+            update::status_text("1.1.0", None, &install_failed, false, strings);
         assert_eq!(status, strings.install_failed);
         assert_eq!(color, theme::RED);
         assert_eq!(tip.as_deref(), Some(strings.install_failed_tip));
         assert_ne!(tip.as_deref(), Some(raw_error));
         assert!(!strings.install_failed_tip.trim().is_empty());
 
-        let (status, _, tip) = update_status_text("1.1.0", None, &install_failed, true, strings);
+        let (status, _, tip) = update::status_text("1.1.0", None, &install_failed, true, strings);
         assert_eq!(status, strings.checking_status);
         assert!(tip.is_none());
 
@@ -524,7 +525,7 @@ fn update_failure_tooltips_use_localized_guidance_in_every_language() {
 #[test]
 fn feedback_diagnostics_preserve_the_original_engine_error() {
     let snapshot = failed_snapshot();
-    let diagnostics = session_diag(Some(&snapshot), "USB DAC");
+    let diagnostics = feedback::session_diag(Some(&snapshot), "USB DAC");
     assert!(diagnostics.contains("engine_error=设备 8 声道，DAW 2 声道，不一致"));
 }
 
