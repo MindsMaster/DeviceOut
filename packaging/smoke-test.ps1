@@ -23,11 +23,11 @@ function Assert([bool] $condition, [string] $message) {
     Write-Host "  ok: $message"
 }
 
-function Wait-Until([scriptblock] $condition, [int] $seconds) {
+function Wait-Until([scriptblock] $condition, [int] $seconds, [int] $pollMs = 200) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while (-not (& $condition)) {
         if ((Get-Date) -gt $deadline) { return $false }
-        Start-Sleep -Milliseconds 200
+        Start-Sleep -Milliseconds $pollMs
     }
     return $true
 }
@@ -61,6 +61,44 @@ function Test-Log([string] $log, [string[]] $patterns) {
     if (-not (Test-Path $log)) { return $false }
     $content = Get-Content $log -Raw
     return -not ($patterns | Where-Object { $content -notmatch $_ })
+}
+
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Windows {
+    delegate bool Visit(IntPtr window, IntPtr context);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr context);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+
+    public static string[] Topmost(int[] processes) {
+        var titles = new List<string>();
+        EnumWindows((window, _) => {
+            uint process;
+            GetWindowThreadProcessId(window, out process);
+            const int GWL_EXSTYLE = -20, WS_EX_TOPMOST = 8;
+            if (Array.IndexOf(processes, (int)process) >= 0 && IsWindowVisible(window)
+                && (GetWindowLong(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) {
+                var text = new StringBuilder(256);
+                GetWindowText(window, text, text.Capacity);
+                titles.Add(text.ToString());
+            }
+            return true;
+        }, IntPtr.Zero);
+        return titles.ToArray();
+    }
+}
+'@
+
+function Test-Topmost([string] $title) {
+    $ids = @(Get-Process 'setup', 'setup.tmp' -ErrorAction SilentlyContinue | ForEach-Object Id)
+    return [Windows]::Topmost($ids) -contains $title
 }
 
 function Stop-Dialogs {
@@ -125,13 +163,17 @@ Copy-Item $newUpdater $updater -Force
 Set-Content "$env:TEMP\deviceout-updater-1.exe" 'leftover'
 Set-Pending
 $p = Start-Process $updater -ArgumentList '--apply-pending' -PassThru
+Assert (Wait-Until { Test-Topmost "Setup - DeviceOut $Version" } 30 20) 'the install progress stays above other windows'
 Assert ($p.WaitForExit(15000)) 'the updater exits right after starting the installer'
 Assert (Wait-Until { (Get-Version $dll) -eq $Version } 120) 'the plugin was upgraded'
 Assert (-not (Test-Path "$env:TEMP\deviceout-updater-1.exe")) 'copies left by older updaters are removed'
-Assert (Wait-Until { Test-Log "$data\inno-setup.log" 'Message box \(OK\)', 'Reopen the host' } 30) 'the installer tells the user to reopen the host'
-Stop-Dialogs
+Assert (Wait-Until { Test-Log "$data\inno-setup.log" 'Reopen the host' } 30) 'the installer tells the user to reopen the host'
+Assert (Wait-Until { Test-Topmost 'DeviceOut' } 10) 'that message stays above other windows'
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 @{ last_check = $now; last_attempt = $now; last_install_error = 'stale' } | ConvertTo-Json | Set-Content "$data\state.json"
+Start-Process $updater -ArgumentList "`"$bundle`"" -Wait
+Assert (Test-Log "$data\update.log" 'settle: installer still open') 'a host opened before the message is closed waits its turn'
+Stop-Dialogs
 Start-Process $updater -ArgumentList "`"$bundle`"" -Wait
 Assert (-not (Test-Path $pending)) 'the next start clears the finished update'
 Assert (-not (Get-Content "$data\state.json" -Raw | ConvertFrom-Json).last_install_error) 'the next start clears the old install error'

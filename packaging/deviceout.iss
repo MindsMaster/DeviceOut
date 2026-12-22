@@ -174,6 +174,8 @@ const
   BINARY_REL = 'Contents\x86_64-win\{#MyBundleName}';
   UPDATER_WAIT_MS = 30000;
   UPDATER_POLL_MS = 200;
+  MB_ICONINFORMATION = $00000040;
+  MB_TOPMOST = $00040000;
 
 function CreateFileW(lpFileName: String; dwDesiredAccess, dwShareMode: Cardinal;
   lpSecurityAttributes: Cardinal; dwCreationDisposition, dwFlagsAndAttributes: Cardinal;
@@ -182,6 +184,9 @@ function CreateFileW(lpFileName: String; dwDesiredAccess, dwShareMode: Cardinal;
 
 function CloseHandle(hObject: Integer): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
+
+function MessageBoxW(hWnd: Cardinal; lpText, lpCaption: String; uType: Cardinal): Integer;
+  external 'MessageBoxW@user32.dll stdcall';
 
 function IsFileLocked(const FileName: String): Boolean;
 var
@@ -249,14 +254,29 @@ begin
                  mbConfirmation, MB_YESNO, IDYES) = IDYES);
 end;
 
+{ 更新器启动后即退出 安装包拿不到前台权限 }
+procedure InitializeWizard();
+begin
+  if StartedByUpdater() then
+    WizardForm.FormStyle := fsStayOnTop;
+end;
+
+procedure ShowUpdated();
+var
+  Text: String;
+begin
+  Text := FmtMessage(CustomMessage('Updated'), ['{#MyAppVersion}']);
+  Log(Text);
+  MessageBoxW(0, Text, '{#MyAppName}', MB_ICONINFORMATION or MB_SETFOREGROUND or MB_TOPMOST);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
     WizardForm.FinishedLabel.Caption :=
       FmtMessage(CustomMessage('Finished'), [ExpandConstant('{app}')]);
   if (CurStep = ssDone) and StartedByUpdater() then
-    SuppressibleMsgBox(FmtMessage(CustomMessage('Updated'), ['{#MyAppVersion}']),
-      mbInformation, MB_OK, IDOK);
+    ShowUpdated();
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

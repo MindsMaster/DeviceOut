@@ -8,6 +8,9 @@ use deviceout_update::paths;
 
 use crate::logutil;
 
+/// 安装包的完成提示未关时 setup.exe 仍被占用
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
 pub fn apply_pending() -> Result<()> {
     let Some(manifest) = deviceout_update::pending_ready() else {
         logutil::log("apply: no valid pending");
@@ -54,9 +57,16 @@ pub fn settle_pending() {
     if !deviceout_update::pending_installed(&manifest) {
         return;
     }
-    if let Err(e) = deviceout_update::clear_pending() {
-        logutil::log(&format!("settle: {e}"));
-        return;
+    match deviceout_update::clear_pending() {
+        Ok(()) => {}
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+            logutil::log("settle: installer still open, left for the next start");
+            return;
+        }
+        Err(e) => {
+            logutil::log(&format!("settle: {e}"));
+            return;
+        }
     }
     let mut state = deviceout_update::load_state();
     state.last_install_error = None;
