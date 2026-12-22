@@ -12,8 +12,8 @@ pub mod wasapi;
 pub use device::{DeviceInfo, SampleFormat, StreamFormat};
 pub use error::SinkError;
 pub use options::{
-    device_queue_limit, ExclusiveRefusal, RefusalKind, SinkOptions, DEFAULT_QUEUE_PERIODS,
-    MAX_QUEUE_PERIODS, MIN_QUEUE_PERIODS,
+    device_queue_limit, silent_frames, ExclusiveRefusal, RefusalKind, SinkOptions,
+    DEFAULT_QUEUE_PERIODS, MAX_QUEUE_PERIODS, MIN_QUEUE_PERIODS,
 };
 #[cfg(windows)]
 pub use priority::AudioPriority;
@@ -24,7 +24,7 @@ pub use render::WasapiSink;
 pub struct WriteReport {
     pub queued_frames: usize,
     pub thinnest_frames: usize,
-    pub starved: bool,
+    pub silent_frames: usize,
 }
 
 pub trait AudioSink: Send {

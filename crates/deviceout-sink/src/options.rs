@@ -1,3 +1,7 @@
+use std::time::Duration;
+
+const EARLY_WAKE: f64 = 0.25;
+
 pub const MIN_QUEUE_PERIODS: u32 = 1;
 pub const MAX_QUEUE_PERIODS: u32 = 4;
 pub const DEFAULT_QUEUE_PERIODS: u32 = 4;
@@ -40,6 +44,12 @@ pub fn device_queue_limit(period_frames: usize, buffer_frames: usize, periods: u
         .clamp(1, buffer_frames.max(1))
 }
 
+/// 设备空一整个周期才会静音
+pub fn silent_frames(empty_for: Duration, period_frames: usize, rate_hz: u32) -> usize {
+    let periods = empty_for.as_secs_f64() * f64::from(rate_hz) / period_frames as f64;
+    (periods + EARLY_WAKE).floor() as usize * period_frames
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +60,15 @@ mod tests {
         assert_eq!(device_queue_limit(480, 4_800, 3), 1_440);
         assert_eq!(device_queue_limit(480, 4_800, 4), 1_920);
         assert_eq!(device_queue_limit(128, 4_800, 2), 256);
+    }
+
+    #[test]
+    fn a_queue_refilled_within_its_period_was_never_silent() {
+        let silent = |ms: u64| silent_frames(Duration::from_millis(ms), 480, 48_000);
+        assert_eq!(silent(0), 0);
+        assert_eq!(silent(6), 0);
+        assert_eq!(silent(10), 480);
+        assert_eq!(silent(300), 14_400);
     }
 
     #[test]

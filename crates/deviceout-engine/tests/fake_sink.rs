@@ -70,7 +70,7 @@ impl AudioSink for FakeSink {
         Ok(WriteReport {
             queued_frames: PERIOD * 3,
             thinnest_frames: PERIOD * 2,
-            starved: false,
+            silent_frames: 0,
         })
     }
 }

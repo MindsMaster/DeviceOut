@@ -121,7 +121,7 @@ impl AudioSink for ScriptedSink {
         Ok(WriteReport {
             queued_frames: PERIOD * 4,
             thinnest_frames: PERIOD * 3,
-            starved: false,
+            silent_frames: 0,
         })
     }
 }

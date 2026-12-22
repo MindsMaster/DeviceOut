@@ -623,7 +623,11 @@ impl<S: AudioSink> Worker<S> {
                 elapsed,
             );
             metrics.set_settled(self.settle.update(drift, elapsed));
-            metrics.publish_device(report.queued_frames, report.thinnest_frames, report.starved);
+            metrics.publish_device(
+                report.queued_frames,
+                report.thinnest_frames,
+                report.silent_frames > 0,
+            );
         }
 
         self.sink.stop()?;

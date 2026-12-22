@@ -1,4 +1,5 @@
 use std::ptr;
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, HRESULT};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -14,7 +15,9 @@ use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::device::{SampleFormat, StreamFormat};
 use crate::error::SinkError;
-use crate::options::{device_queue_limit, ExclusiveRefusal, RefusalKind, SinkOptions};
+use crate::options::{
+    device_queue_limit, silent_frames, ExclusiveRefusal, RefusalKind, SinkOptions,
+};
 use crate::wasapi::{find_device_by_id, parse_format, ComGuard};
 use crate::{AudioSink, WriteReport};
 
@@ -65,6 +68,7 @@ pub struct WasapiSink {
     exclusive: bool,
     refusal: Option<ExclusiveRefusal>,
     running: bool,
+    empty_at: Instant,
     _com: ComGuard,
 }
 
@@ -285,6 +289,7 @@ impl WasapiSink {
             exclusive: stream.exclusive,
             refusal,
             running: false,
+            empty_at: Instant::now(),
             _com: com,
         })
     }
@@ -304,6 +309,11 @@ impl WasapiSink {
     fn padding(&self) -> Result<u32, SinkError> {
         unsafe { self.client.GetCurrentPadding() }
             .map_err(|e| SinkError::from_hresult("查询缓冲余量失败", e))
+    }
+
+    fn expect_empty_after(&mut self, queued_frames: usize) {
+        let queued_s = queued_frames as f64 / f64::from(self.format.sample_rate);
+        self.empty_at = Instant::now() + Duration::from_secs_f64(queued_s);
     }
 
     fn wait_for_device(&self) -> Result<(), SinkError> {
@@ -371,6 +381,7 @@ impl AudioSink for WasapiSink {
         }
         unsafe { self.client.Start() }.map_err(|e| SinkError::from_hresult("启动音频流失败", e))?;
         self.running = true;
+        self.expect_empty_after(self.padding()? as usize);
         Ok(())
     }
 
@@ -408,7 +419,11 @@ impl AudioSink for WasapiSink {
             }
             report.thinnest_frames = report.thinnest_frames.min(padding);
             if padding == 0 && self.running {
-                report.starved = true;
+                report.silent_frames += silent_frames(
+                    self.empty_at.elapsed(),
+                    self.period_frames,
+                    self.format.sample_rate,
+                );
             }
 
             let n = room.min(total_frames - done);
@@ -428,6 +443,7 @@ impl AudioSink for WasapiSink {
 
             done += n;
             report.queued_frames = padding + n;
+            self.expect_empty_after(report.queued_frames);
         }
         if report.thinnest_frames == usize::MAX {
             report.thinnest_frames = 0;
