@@ -12,7 +12,7 @@ use deviceout_sink::{DeviceInfo, RefusalKind, SampleFormat, StreamFormat};
 use deviceout_update::outbox::FeedbackKind;
 
 use crate::{
-    spawn, DeviceOutParams, Devices, EngineController, DEFAULT_QUEUE_PERIODS, DEFAULT_TARGET_MS,
+    spawn, DeviceOutParams, Devices, EngineController, AUTO_TARGET_MS, DEFAULT_QUEUE_PERIODS,
     MAX_TARGET_MS, QUEUE_PERIOD_STEPS,
 };
 
@@ -181,7 +181,6 @@ fn install(ctx: &egui::Context) {
 }
 
 fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&PathBuf>) {
-    keep_above_floor(w);
     if let Some(refusal) = w.engine.take_exclusive_refusal() {
         w.engine.clear_exclusive();
         *w.params.exclusive.write() = false;
@@ -235,7 +234,6 @@ fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&Pat
         latency_ms,
         floor_ms,
         ceiling_ms: MAX_TARGET_MS.max(floor_ms),
-        default_ms: DEFAULT_TARGET_MS,
         period_ms: device_period_ms(snap.as_ref()),
         queue_periods: w.engine.queue_periods(),
         queue_steps: QUEUE_PERIOD_STEPS,
@@ -295,7 +293,10 @@ fn apply(
             }
         }
         Action::RefreshDevices => w.devices.scan_async(),
-        Action::Latency(ms) => *w.params.target_ms.write() = w.engine.request_target_ms(ms),
+        Action::Latency(ms) => {
+            w.engine.request_target_ms(ms);
+            *w.params.target_ms.write() = ms;
+        }
         Action::Queue(periods) => {
             *w.params.queue_periods.write() = w.engine.request_queue_periods(periods);
         }
@@ -306,7 +307,7 @@ fn apply(
         Action::RestoreDefaults => {
             w.engine.restore_defaults();
             *w.params.queue_periods.write() = DEFAULT_QUEUE_PERIODS;
-            *w.params.target_ms.write() = DEFAULT_TARGET_MS;
+            *w.params.target_ms.write() = AUTO_TARGET_MS;
             *w.params.exclusive.write() = false;
         }
         Action::DismissAlert => {
@@ -347,12 +348,6 @@ fn apply(
                 state.panel.sent();
             }
         }
-    }
-}
-
-fn keep_above_floor(w: &Wiring) {
-    if let Some(ms) = w.engine.raise_target_to_floor() {
-        *w.params.target_ms.write() = ms;
     }
 }
 

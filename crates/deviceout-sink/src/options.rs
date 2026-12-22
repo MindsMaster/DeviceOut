@@ -4,7 +4,7 @@ const EARLY_WAKE: f64 = 0.25;
 
 pub const MIN_QUEUE_PERIODS: u32 = 1;
 pub const MAX_QUEUE_PERIODS: u32 = 4;
-pub const DEFAULT_QUEUE_PERIODS: u32 = 4;
+pub const DEFAULT_QUEUE_PERIODS: u32 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SinkOptions {

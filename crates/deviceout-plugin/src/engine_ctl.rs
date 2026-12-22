@@ -10,10 +10,11 @@ use deviceout_engine::{
 };
 use deviceout_sink::ExclusiveRefusal;
 
-pub(crate) const DEFAULT_TARGET_MS: u32 = 80;
+/// 随工程保存 表示跟随当前下限
+pub(crate) const AUTO_TARGET_MS: u32 = 0;
 pub(crate) const MAX_TARGET_MS: u32 = 1_000;
 pub(crate) const QUEUE_PERIOD_STEPS: &[u32] = &[1, 2, 3, 4];
-pub(crate) const DEFAULT_QUEUE_PERIODS: u32 = 4;
+pub(crate) const DEFAULT_QUEUE_PERIODS: u32 = deviceout_sink::DEFAULT_QUEUE_PERIODS;
 
 const UNATTACHED: u64 = 0;
 const WAVE_KEPT_S: f64 = 12.0;
@@ -27,15 +28,7 @@ fn hub() -> &'static Mutex<Vec<Weak<Device>>> {
     HUB.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub(crate) fn min_target_ms(max_block_frames: u32, source_rate_hz: f64, queue_periods: u32) -> u32 {
-    let ms = min_total_ms(max_block_frames as usize, source_rate_hz, queue_periods);
-    if !ms.is_finite() || ms <= 0.0 {
-        return DEFAULT_TARGET_MS;
-    }
-    ms.ceil() as u32
-}
-
-pub(crate) fn clamp_target_ms(ms: u32, floor: u32) -> u32 {
+fn clamp_target_ms(ms: u32, floor: u32) -> u32 {
     let floor = floor.max(1);
     ms.clamp(floor, MAX_TARGET_MS.max(floor))
 }
@@ -69,7 +62,6 @@ struct Device {
     metrics: RwLock<Option<Arc<EngineMetrics>>>,
     wave: Arc<WaveHistory>,
     target_ms: AtomicU32,
-    floor_ms: AtomicU32,
     queue_periods: AtomicU32,
     exclusive: AtomicBool,
 }
@@ -95,8 +87,7 @@ fn adopt(device_id: &str, start: Start) -> Arc<Device> {
         }),
         metrics: RwLock::new(None),
         wave: Arc::default(),
-        target_ms: AtomicU32::new(DEFAULT_TARGET_MS),
-        floor_ms: AtomicU32::new(DEFAULT_TARGET_MS),
+        target_ms: AtomicU32::new(AUTO_TARGET_MS),
         queue_periods: AtomicU32::new(DEFAULT_QUEUE_PERIODS),
         exclusive: AtomicBool::new(false),
     });
@@ -105,17 +96,14 @@ fn adopt(device_id: &str, start: Start) -> Arc<Device> {
 }
 
 impl Device {
-    fn admit(&self, member: &Arc<Member>, wanted: &EngineConfig, floor_ms: u32) -> u32 {
+    fn admit(&self, member: &Arc<Member>, wanted: &EngineConfig) {
         let mut wiring = self.wiring.lock();
         let first = wiring.members.is_empty();
 
         if first {
             wiring.config = wanted.clone();
-            self.floor_ms.store(floor_ms, Ordering::Relaxed);
-            self.target_ms.store(
-                clamp_target_ms(wanted.target_ms as u32, floor_ms),
-                Ordering::Relaxed,
-            );
+            self.target_ms
+                .store(wanted.target_ms as u32, Ordering::Relaxed);
             self.queue_periods.store(
                 clamp_queue_periods(wanted.device_queue_periods),
                 Ordering::Relaxed,
@@ -126,7 +114,6 @@ impl Device {
         let roomier = wanted.max_block_frames > wiring.config.max_block_frames;
         if roomier {
             wiring.config.max_block_frames = wanted.max_block_frames;
-            self.raise_floor(floor_ms);
         }
 
         wiring.members.push(Arc::clone(member));
@@ -135,7 +122,6 @@ impl Device {
         } else {
             self.wire(&wiring, member);
         }
-        self.target_ms.load(Ordering::Relaxed)
     }
 
     fn release(&self, member: &Arc<Member>) {
@@ -153,13 +139,6 @@ impl Device {
             }
             *self.metrics.write() = None;
         }
-    }
-
-    fn raise_floor(&self, floor_ms: u32) {
-        let floor = self.floor_ms.load(Ordering::Relaxed).max(floor_ms);
-        self.floor_ms.store(floor, Ordering::Relaxed);
-        let target = clamp_target_ms(self.target_ms.load(Ordering::Relaxed), floor);
-        self.target_ms.store(target, Ordering::Relaxed);
     }
 
     fn reshape(&self) {
@@ -219,7 +198,6 @@ pub(crate) struct EngineController {
     picked: Mutex<Option<String>>,
     turn: Mutex<()>,
     target_ms: AtomicU32,
-    floor_ms: AtomicU32,
     queue_periods: AtomicU32,
     exclusive: AtomicBool,
 }
@@ -241,7 +219,6 @@ impl EngineController {
             picked: Mutex::default(),
             turn: Mutex::default(),
             target_ms: AtomicU32::default(),
-            floor_ms: AtomicU32::default(),
             queue_periods: AtomicU32::default(),
             exclusive: AtomicBool::default(),
         }
@@ -274,10 +251,16 @@ impl EngineController {
         if live.is_finite() && live > 0.0 {
             return live.ceil() as u32;
         }
-        self.read(|d| d.floor_ms.load(Ordering::Relaxed), &self.floor_ms)
+        let host = self.wanted.lock().clone().unwrap_or_default();
+        let periods = self.queue_periods();
+        min_total_ms(host.max_block_frames, host.source_rate_hz, periods).ceil() as u32
     }
 
     pub(crate) fn target_ms(&self) -> u32 {
+        clamp_target_ms(self.chosen_target_ms(), self.target_floor_ms())
+    }
+
+    pub(crate) fn chosen_target_ms(&self) -> u32 {
         self.read(|d| d.target_ms.load(Ordering::Relaxed), &self.target_ms)
     }
 
@@ -302,22 +285,20 @@ impl EngineController {
         }
     }
 
-    pub(crate) fn initialize(&self, config: EngineConfig, target_ms: u32, floor_ms: u32) -> u32 {
-        let ms = clamp_target_ms(target_ms, floor_ms);
+    pub(crate) fn initialize(&self, config: EngineConfig, target_ms: u32) {
         let wanted = EngineConfig {
-            target_ms: f64::from(ms),
+            target_ms: f64::from(target_ms),
             host_drops: Some(&HOST_DROPS),
             ..config
         };
-        self.target_ms.store(ms, Ordering::Relaxed);
-        self.floor_ms.store(floor_ms, Ordering::Relaxed);
+        self.target_ms.store(target_ms, Ordering::Relaxed);
         self.queue_periods.store(
             clamp_queue_periods(wanted.device_queue_periods),
             Ordering::Relaxed,
         );
         self.exclusive.store(wanted.exclusive, Ordering::Relaxed);
         let _turn = self.turn.lock();
-        self.join(wanted, floor_ms)
+        self.join(wanted);
     }
 
     pub(crate) fn deactivate(&self) {
@@ -338,38 +319,24 @@ impl EngineController {
         });
     }
 
-    pub(crate) fn request_target_ms(&self, ms: u32) -> u32 {
-        let ms = clamp_target_ms(ms, self.target_floor_ms());
-        if ms == self.target_ms() {
-            return ms;
-        }
-        self.target_ms.store(ms, Ordering::Relaxed);
-        self.retune("deviceout-resize", |device| {
-            device.target_ms.store(ms, Ordering::Relaxed);
-        });
-        ms
-    }
-
-    /// 引擎实际延迟本就不低于下限 无需重启
-    pub(crate) fn raise_target_to_floor(&self) -> Option<u32> {
-        let ms = clamp_target_ms(self.target_ms(), self.target_floor_ms());
-        if ms == self.target_ms() {
-            return None;
-        }
+    pub(crate) fn request_target_ms(&self, ms: u32) {
+        let running_ms = self.target_ms();
         self.target_ms.store(ms, Ordering::Relaxed);
         if let Some(device) = self.device.read().as_ref() {
             device.target_ms.store(ms, Ordering::Relaxed);
         }
-        Some(ms)
+        if self.target_ms() != running_ms {
+            self.retune("deviceout-resize", |_| {});
+        }
     }
 
     pub(crate) fn restore_defaults(&self) {
-        self.target_ms.store(DEFAULT_TARGET_MS, Ordering::Relaxed);
+        self.target_ms.store(AUTO_TARGET_MS, Ordering::Relaxed);
         self.queue_periods
             .store(DEFAULT_QUEUE_PERIODS, Ordering::Relaxed);
         self.exclusive.store(false, Ordering::Relaxed);
         self.retune("deviceout-defaults", |device| {
-            device.target_ms.store(DEFAULT_TARGET_MS, Ordering::Relaxed);
+            device.target_ms.store(AUTO_TARGET_MS, Ordering::Relaxed);
             device
                 .queue_periods
                 .store(DEFAULT_QUEUE_PERIODS, Ordering::Relaxed);
@@ -422,26 +389,23 @@ impl EngineController {
             return;
         }
         wanted.device_id = device_id;
-        wanted.target_ms = f64::from(self.target_ms());
+        wanted.target_ms = f64::from(self.chosen_target_ms());
         wanted.device_queue_periods = self.queue_periods();
         wanted.exclusive = self.exclusive();
-        let floor = self.floor_ms.load(Ordering::Relaxed);
-        self.join(wanted, floor);
+        self.join(wanted);
     }
 
-    fn join(&self, wanted: EngineConfig, floor_ms: u32) -> u32 {
+    fn join(&self, wanted: EngineConfig) {
         self.leave();
         let joined_s = level_clock_s();
         let device = adopt(&wanted.device_id, self.start);
-        let ms = device.admit(&self.member, &wanted, floor_ms);
+        device.admit(&self.member, &wanted);
         self.played.write().push(Played {
             wave: Arc::clone(&device.wave),
             during_s: joined_s..f64::INFINITY,
         });
         *self.wanted.lock() = Some(wanted);
         *self.device.write() = Some(device);
-        self.target_ms.store(ms, Ordering::Relaxed);
-        ms
     }
 
     fn leave(&self) {
@@ -522,7 +486,7 @@ mod tests {
     }
 
     fn running_on(device_id: &str) -> Arc<EngineController> {
-        running_at(device_id, DEFAULT_TARGET_MS)
+        running_at(device_id, AUTO_TARGET_MS)
     }
 
     fn running_at(device_id: &str, target_ms: u32) -> Arc<EngineController> {
@@ -532,7 +496,7 @@ mod tests {
             prime_timeout_s: 0.05,
             ..EngineConfig::default()
         };
-        ctl.initialize(config, target_ms, 44);
+        ctl.initialize(config, target_ms);
         ctl
     }
 
@@ -585,49 +549,75 @@ mod tests {
         ctl.request_target_ms(120);
         ctl.request_target_ms(200);
         assert_eq!(ctl.target_ms(), 200);
-        ctl.request_target_ms(DEFAULT_TARGET_MS);
-        assert_eq!(ctl.target_ms(), DEFAULT_TARGET_MS);
+        ctl.request_target_ms(80);
+        assert_eq!(ctl.target_ms(), 80);
 
         std::thread::sleep(SLOW_OPEN * 4);
-        assert_eq!(engine_target_ms(&ctl), f64::from(DEFAULT_TARGET_MS));
+        assert_eq!(engine_target_ms(&ctl), 80.0);
     }
 
     #[test]
     fn restoring_the_defaults_starts_the_engine_once() {
         let ctl = running_on("defaults");
-        ctl.request_queue_periods(2);
+        ctl.request_queue_periods(4);
         ctl.request_target_ms(200);
         ctl.request_exclusive(true);
         assert!(eventually(|| starts("defaults") == 4));
 
         ctl.restore_defaults();
-        assert_eq!(ctl.target_ms(), DEFAULT_TARGET_MS);
+        assert_eq!(ctl.target_ms(), ctl.target_floor_ms());
         assert_eq!(ctl.queue_periods(), DEFAULT_QUEUE_PERIODS);
         assert!(!ctl.exclusive());
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(starts("defaults"), 5);
-        assert_eq!(engine_target_ms(&ctl), f64::from(DEFAULT_TARGET_MS));
+        assert_eq!(engine_target_ms(&ctl), f64::from(AUTO_TARGET_MS));
     }
 
     #[test]
-    fn a_floor_found_after_opening_does_not_start_the_engine_again() {
-        let ctl = running_at("floor", 50);
+    fn a_new_instance_runs_at_the_floor_the_device_reports() {
+        let ctl = running_on("auto");
+        let live = ctl.metrics().unwrap().floor_ms().ceil() as u32;
+        assert!(live > 0);
+        assert_eq!(ctl.target_ms(), live);
+        assert_eq!(ctl.chosen_target_ms(), AUTO_TARGET_MS);
+        assert_eq!(starts("auto"), 1);
+    }
+
+    #[test]
+    fn a_value_picked_by_hand_comes_back_once_the_floor_allows_it() {
+        let ctl = running_at("picked", 50);
         let floor = ctl.target_floor_ms();
         assert!(floor > 50, "{floor}");
-        assert_eq!(ctl.raise_target_to_floor(), Some(floor));
         assert_eq!(ctl.target_ms(), floor);
-        assert_eq!(ctl.raise_target_to_floor(), None);
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(starts("floor"), 1);
+        assert_eq!(ctl.chosen_target_ms(), 50);
+        assert_eq!(starts("picked"), 1);
+
+        ctl.request_target_ms(floor);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(starts("picked"), 1);
+        ctl.request_target_ms(floor + 20);
+        assert!(eventually(|| starts("picked") == 2));
+        assert_eq!(ctl.target_ms(), floor + 20);
     }
 
     #[test]
-    fn the_floor_counts_the_device_queue_and_the_resampler_too() {
-        assert_eq!(min_target_ms(512, 48_000.0, 2), 44);
-        assert_eq!(min_target_ms(2048, 48_000.0, 2), 76);
-        assert_eq!(min_target_ms(128, 44_100.0, 2), 36);
-        assert_eq!(min_target_ms(512, 48_000.0, 4), 64);
-        assert_eq!(min_target_ms(65_536, 48_000.0, 2), 1_399);
+    fn before_the_device_opens_the_floor_follows_the_host_and_the_queue() {
+        let floor = |frames, rate_hz, periods| {
+            let ctl = EngineController::new(fake_start);
+            *ctl.wanted.lock() = Some(EngineConfig {
+                max_block_frames: frames,
+                source_rate_hz: rate_hz,
+                ..EngineConfig::default()
+            });
+            ctl.request_queue_periods(periods);
+            ctl.target_ms()
+        };
+        assert_eq!(floor(2_048, 48_000.0, 4), 96);
+        assert_eq!(floor(2_048, 48_000.0, 2), 76);
+        assert_eq!(floor(512, 48_000.0, 2), 44);
+        assert_eq!(floor(128, 48_000.0, 1), 26);
+        assert_eq!(floor(128, 44_100.0, 2), 36);
+        assert_eq!(floor(65_536, 48_000.0, 2), 1_399);
     }
 
     #[test]
@@ -646,14 +636,9 @@ mod tests {
         assert_eq!(clamp_queue_periods(0), 1);
         assert_eq!(clamp_queue_periods(3), 3);
         assert_eq!(clamp_queue_periods(99), 4);
-        assert_eq!(clamp_queue_periods(DEFAULT_QUEUE_PERIODS), 4);
-    }
-
-    #[test]
-    fn the_shipped_default_clears_the_floor_it_ships_with() {
-        let floor = min_target_ms(512, 48_000.0, DEFAULT_QUEUE_PERIODS);
-        assert_eq!(floor, 64);
-        assert_eq!(clamp_target_ms(DEFAULT_TARGET_MS, floor), DEFAULT_TARGET_MS);
-        assert!(QUEUE_PERIOD_STEPS.contains(&DEFAULT_QUEUE_PERIODS));
+        assert_eq!(
+            clamp_queue_periods(DEFAULT_QUEUE_PERIODS),
+            DEFAULT_QUEUE_PERIODS
+        );
     }
 }

@@ -103,8 +103,13 @@ pub fn ring_capacity_for_target(target_frames: usize) -> usize {
 }
 
 pub fn ring_capacity_for(config: &EngineConfig) -> usize {
-    let target = frames_for_ms(config.target_ms, config.source_rate_hz);
-    ring_capacity_for_target(target.max(config.max_block_frames))
+    let floor_ms = min_total_ms(
+        config.max_block_frames,
+        config.source_rate_hz,
+        config.device_queue_periods,
+    );
+    let target = frames_for_ms(config.target_ms.max(floor_ms), config.source_rate_hz);
+    ring_capacity_for_target(target)
 }
 
 fn settle_wait(config: &EngineConfig) -> f64 {
@@ -321,8 +326,8 @@ fn validate(config: &EngineConfig) -> Result<(), EngineError> {
     if !config.source_rate_hz.is_finite() || config.source_rate_hz <= 0.0 {
         return Err(EngineError::Config("DAW 侧采样率必须是有限正数".into()));
     }
-    if !config.target_ms.is_finite() || config.target_ms <= 0.0 {
-        return Err(EngineError::Config("目标延迟必须是有限正数".into()));
+    if !config.target_ms.is_finite() || config.target_ms < 0.0 {
+        return Err(EngineError::Config("目标延迟不能为负".into()));
     }
     Ok(())
 }
@@ -530,7 +535,7 @@ impl<S: AudioSink> Worker<S> {
             queue_periods: config.device_queue_periods,
             exclusive: sink.exclusive(),
             exclusive_refusal: sink.exclusive_refusal().map(|r| r.detail.clone()),
-            target_ms: config.target_ms,
+            target_ms: config.target_ms.max(level.total_floor_ms),
             target_frames,
             floor_frames: level.floor,
             capacity_frames,
@@ -814,7 +819,7 @@ mod tests {
 
     #[test]
     fn a_broken_target_is_refused_not_clamped() {
-        assert!(validate(&cfg(0.0, 512)).is_err());
+        assert!(validate(&cfg(-1.0, 512)).is_err());
         assert!(validate(&cfg(f64::NAN, 512)).is_err());
         assert!(validate(&cfg(30.0, 512)).is_ok());
         assert!(validate(&EngineConfig {
@@ -826,9 +831,24 @@ mod tests {
 
     #[test]
     fn the_ring_is_sized_from_the_config_alone() {
-        assert_eq!(ring_capacity_for(&cfg(30.0, 512)), 8_192);
+        assert_eq!(ring_capacity_for(&cfg(0.0, 512)), 16_384);
         assert_eq!(ring_capacity_for(&cfg(120.0, 512)), 32_768);
-        assert_eq!(ring_capacity_for(&cfg(1.0, 16_384)), 65_536);
+        assert_eq!(ring_capacity_for(&cfg(1.0, 16_384)), 131_072);
+    }
+
+    #[test]
+    fn the_ring_always_has_room_for_the_floor() {
+        for source_rate_hz in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+            for block in [32, 128, 512, 2_048] {
+                let config = EngineConfig {
+                    source_rate_hz,
+                    ..cfg(0.0, block)
+                };
+                let period = (source_rate_hz / 100.0) as usize;
+                let level = target_level(&config, period, ring_capacity_for(&config), 23.0);
+                assert_eq!(level.frames as usize, block + period);
+            }
+        }
     }
 
     #[test]

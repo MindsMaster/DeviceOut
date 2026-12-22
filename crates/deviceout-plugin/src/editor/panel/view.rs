@@ -87,7 +87,6 @@ pub(in crate::editor) struct View<'a> {
     pub latency_ms: u32,
     pub floor_ms: u32,
     pub ceiling_ms: u32,
-    pub default_ms: u32,
     pub period_ms: f64,
     pub queue_periods: u32,
     pub queue_steps: &'static [u32],

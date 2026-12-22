@@ -5,6 +5,8 @@ use nih_plug_egui::egui::{self, pos2, vec2, Color32, Galley, Key, Rect, Response
 use crate::editor::draw::{self, medium, regular, white, Surface, Type};
 use crate::editor::motion::follow;
 
+use crate::AUTO_TARGET_MS;
+
 use super::controls::group;
 use super::menu::MenuKind;
 use super::{icon, rect, Action, Draft, Panel, View, CHIPS_LEFT, CHIPS_RIGHT};
@@ -24,6 +26,12 @@ impl Panel {
         self.start_glide(view, ms);
         self.draft = None;
         self.actions.push(Action::Latency(ms));
+    }
+
+    fn follow_floor(&mut self, view: &View<'_>) {
+        self.start_glide(view, view.floor_ms);
+        self.draft = None;
+        self.actions.push(Action::Latency(AUTO_TARGET_MS));
     }
 
     pub(super) fn goal(&self, view: &View<'_>) -> u32 {
@@ -198,8 +206,10 @@ impl Panel {
             return;
         }
         if output.response.lost_focus() {
-            let wanted = draft.parse().unwrap_or(view.default_ms);
-            self.go_to(view, wanted);
+            match draft.parse() {
+                Ok(ms) => self.go_to(view, ms),
+                Err(_) => self.follow_floor(view),
+            }
         } else {
             self.editing = Some(draft);
         }
@@ -222,7 +232,7 @@ impl Panel {
         }
         if response.double_clicked() {
             self.dragging = false;
-            self.go_to(view, view.default_ms);
+            self.follow_floor(view);
         }
         if response.has_focus() {
             ui.memory_mut(|m| {
@@ -370,7 +380,7 @@ impl Panel {
         if reset.clicked() {
             self.close_menu();
             self.draft = None;
-            self.start_glide(view, view.default_ms.max(view.floor_ms));
+            self.start_glide(view, view.floor_ms);
             self.actions.push(Action::RestoreDefaults);
         }
     }

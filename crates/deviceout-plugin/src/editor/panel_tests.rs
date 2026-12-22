@@ -92,7 +92,6 @@ impl Stage {
             latency_ms: self.latency_ms,
             floor_ms: 97,
             ceiling_ms: 1_000,
-            default_ms: 80,
             period_ms: 10.0,
             queue_periods: 4,
             queue_steps: &[1, 2, 3, 4],
@@ -435,12 +434,12 @@ fn the_ruler_tip_leaves_the_alert_readable() {
 }
 
 #[test]
-fn a_double_click_restores_the_default_or_the_floor() {
+fn a_double_click_goes_back_to_following_the_floor() {
     let mut stage = stage();
     stage.click(RULER_MIDDLE);
     stage.click(RULER_MIDDLE);
     stage.wait(0.5);
-    assert_eq!(stage.latencies(), [97]);
+    assert_eq!(stage.latencies(), [crate::AUTO_TARGET_MS]);
 }
 
 #[test]

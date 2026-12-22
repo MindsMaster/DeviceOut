@@ -18,8 +18,7 @@ mod spawn;
 
 pub(crate) use devices::Devices;
 pub(crate) use engine_ctl::{
-    min_target_ms, EngineController, DEFAULT_QUEUE_PERIODS, DEFAULT_TARGET_MS, MAX_TARGET_MS,
-    QUEUE_PERIOD_STEPS,
+    EngineController, AUTO_TARGET_MS, DEFAULT_QUEUE_PERIODS, MAX_TARGET_MS, QUEUE_PERIOD_STEPS,
 };
 pub(crate) use heartbeat::Heartbeat;
 
@@ -71,7 +70,7 @@ impl Default for DeviceOutParams {
         Self {
             editor_state: EguiState::from_size(EDITOR_WIDTH, EDITOR_HEIGHT),
             device_id: Arc::new(RwLock::new(String::new())),
-            target_ms: Arc::new(RwLock::new(DEFAULT_TARGET_MS)),
+            target_ms: Arc::new(RwLock::new(AUTO_TARGET_MS)),
             queue_periods: Arc::new(RwLock::new(DEFAULT_QUEUE_PERIODS)),
             exclusive: Arc::new(RwLock::new(false)),
         }
@@ -166,24 +165,21 @@ impl Plugin for DeviceOut {
         };
         *self.params.device_id.write() = device_id.clone();
 
-        let queue_periods = *self.params.queue_periods.read();
-        let floor = min_target_ms(buffer_config.max_buffer_size, source_rate, queue_periods);
-        let requested = *self.params.target_ms.read();
-        let target_ms = self.engine.initialize(
+        let target_ms = *self.params.target_ms.read();
+        self.engine.initialize(
             EngineConfig {
                 device_id,
                 source_rate_hz: source_rate,
                 channels,
                 max_block_frames: buffer_config.max_buffer_size as usize,
-                device_queue_periods: queue_periods,
+                device_queue_periods: *self.params.queue_periods.read(),
                 exclusive: *self.params.exclusive.read(),
                 trace_path: Some(deviceout_update::paths::engine_log_path()),
                 ..Default::default()
             },
-            requested,
-            floor,
+            target_ms,
         );
-        *self.params.target_ms.write() = target_ms;
+        *self.params.target_ms.write() = self.engine.chosen_target_ms();
         *self.params.queue_periods.write() = self.engine.queue_periods();
 
         true
