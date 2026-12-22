@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use deviceout_core::BridgeStats;
+use deviceout_sink::ExclusiveRefusal;
 
 use crate::error::Fault;
 
@@ -90,6 +91,8 @@ pub struct EngineMetrics {
     frames_discarded: AtomicU64,
 
     last_error: Mutex<Option<Fault>>,
+    refusal: Mutex<Option<ExclusiveRefusal>>,
+    refusal_unseen: AtomicBool,
 }
 
 pub fn latency_ms(
@@ -145,6 +148,8 @@ impl EngineMetrics {
             reconnects: AtomicU64::new(0),
             frames_discarded: AtomicU64::new(0),
             last_error: Mutex::new(None),
+            refusal: Mutex::new(None),
+            refusal_unseen: AtomicBool::new(false),
         }
     }
 
@@ -285,6 +290,24 @@ impl EngineMetrics {
 
     pub fn exclusive(&self) -> bool {
         self.exclusive.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_exclusive_refusal(&self, refusal: Option<ExclusiveRefusal>) {
+        let refused = refusal.is_some();
+        if let Ok(mut slot) = self.refusal.lock() {
+            *slot = refusal;
+        }
+        self.refusal_unseen.store(refused, Ordering::Release);
+    }
+
+    pub fn exclusive_refusal(&self) -> Option<ExclusiveRefusal> {
+        self.refusal.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn take_exclusive_refusal(&self) -> Option<ExclusiveRefusal> {
+        self.refusal_unseen
+            .swap(false, Ordering::Acquire)
+            .then(|| self.exclusive_refusal())?
     }
 
     pub fn min_target_frames(&self) -> u64 {
@@ -469,6 +492,21 @@ mod tests {
         m.publish_device(960, 0, true);
         assert_eq!(m.device_queue_frames(), 960);
         assert_eq!(m.device_starvations(), 2);
+    }
+
+    #[test]
+    fn a_refusal_is_announced_once_but_stays_on_record() {
+        let m = metrics();
+        assert!(m.take_exclusive_refusal().is_none());
+
+        let refusal = ExclusiveRefusal {
+            kind: deviceout_sink::RefusalKind::InUse,
+            detail: "占用".into(),
+        };
+        m.set_exclusive_refusal(Some(refusal.clone()));
+        assert_eq!(m.take_exclusive_refusal(), Some(refusal.clone()));
+        assert_eq!(m.take_exclusive_refusal(), None);
+        assert_eq!(m.exclusive_refusal(), Some(refusal));
     }
 
     #[test]

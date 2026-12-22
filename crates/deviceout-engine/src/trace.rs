@@ -24,6 +24,7 @@ pub struct TraceHeader {
     pub min_period_frames: usize,
     pub queue_periods: u32,
     pub exclusive: bool,
+    pub exclusive_refusal: Option<String>,
     pub target_ms: f64,
     pub target_frames: f64,
     pub floor_frames: usize,
@@ -184,7 +185,7 @@ fn describe(engine: u64, h: &TraceHeader) -> String {
     format!(
         "=== e{engine} run {} device={} ===\n\
          source_hz={:.0} sink_hz={:.0} channels={} block={} period={} min_period={} \
-         queue={} exclusive={}\n\
+         queue={} exclusive={} refused={:?}\n\
          target_ms={:.1} target_frames={:.0} floor_frames={} capacity={} resampler_delay={}\n\
          device_buffer={} queue_limit={}",
         env!("CARGO_PKG_VERSION"),
@@ -197,6 +198,7 @@ fn describe(engine: u64, h: &TraceHeader) -> String {
         h.min_period_frames,
         h.queue_periods,
         h.exclusive,
+        h.exclusive_refusal,
         h.target_ms,
         h.target_frames,
         h.floor_frames,

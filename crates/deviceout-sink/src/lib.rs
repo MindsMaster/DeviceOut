@@ -12,7 +12,8 @@ pub mod wasapi;
 pub use device::{DeviceInfo, SampleFormat, StreamFormat};
 pub use error::SinkError;
 pub use options::{
-    device_queue_limit, SinkOptions, DEFAULT_QUEUE_PERIODS, MAX_QUEUE_PERIODS, MIN_QUEUE_PERIODS,
+    device_queue_limit, ExclusiveRefusal, RefusalKind, SinkOptions, DEFAULT_QUEUE_PERIODS,
+    MAX_QUEUE_PERIODS, MIN_QUEUE_PERIODS,
 };
 #[cfg(windows)]
 pub use priority::AudioPriority;
@@ -39,6 +40,9 @@ pub trait AudioSink: Send {
     fn prefill_silence(&mut self) -> Result<usize, SinkError>;
     fn exclusive(&self) -> bool {
         false
+    }
+    fn exclusive_refusal(&self) -> Option<&ExclusiveRefusal> {
+        None
     }
     fn start(&mut self) -> Result<(), SinkError>;
     fn stop(&mut self) -> Result<(), SinkError>;

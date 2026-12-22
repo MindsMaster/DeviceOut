@@ -7,7 +7,7 @@ use nih_plug_egui::{create_egui_editor, egui};
 
 use deviceout_engine::{EngineState, Fault, FaultKind};
 use deviceout_i18n::{fill, t, Strings};
-use deviceout_sink::{SampleFormat, StreamFormat};
+use deviceout_sink::{RefusalKind, SampleFormat, StreamFormat};
 
 use crate::{
     spawn, DeviceOutParams, Devices, EngineController, DEFAULT_QUEUE_PERIODS, DEFAULT_TARGET_MS,
@@ -55,6 +55,7 @@ struct UiState {
     target_frames: f64,
     min_target_frames: u64,
     exclusive: bool,
+    exclusive_refusal: Option<String>,
     drift_ppm: Option<f64>,
     raw_drift_ppm: f64,
     underruns: u64,
@@ -122,6 +123,7 @@ fn body(
     bundle: Option<&PathBuf>,
     snap: Option<&UiState>,
 ) {
+    poll_refusal(state, w);
     header(ui, snap);
     ui.add_space(8.0);
     status_card(ui, snap);
@@ -158,6 +160,7 @@ fn snapshot(engine: &EngineController) -> Option<UiState> {
         target_frames: m.target_frames(),
         min_target_frames: m.min_target_frames(),
         exclusive: m.exclusive(),
+        exclusive_refusal: m.exclusive_refusal().map(|r| r.detail),
         drift_ppm: m.drift_ppm_settled(),
         raw_drift_ppm: m.drift_ppm(),
         underruns: stats.underrun_events(),
@@ -498,7 +501,7 @@ fn tune_pane(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, snap: Option<&
         widgets::row_divider(ui);
         queue_row(ui, state, w, snap);
         widgets::row_divider(ui);
-        exclusive_row(ui, state, w, snap);
+        exclusive_row(ui, w);
     });
     ui.add_space(8.0);
     if widgets::outline_button(ui, t().restore_defaults).clicked() {
@@ -645,16 +648,26 @@ fn queue_row(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, snap: Option<&
     }
 }
 
-fn exclusive_row(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, snap: Option<&UiState>) {
-    let running = snap.filter(|s| s.sink_rate_hz > 0.0).map(|s| s.exclusive);
-    let wanted = w.engine.exclusive();
-    if wanted && running == Some(false) {
-        w.engine.clear_exclusive();
-        *w.params.exclusive.write() = false;
-        note(state, t().exclusive_fell_back.into(), theme::AMBER);
-    }
+fn poll_refusal(state: &mut EditorUi, w: &Wiring) {
+    let Some(refusal) = w.engine.take_exclusive_refusal() else {
+        return;
+    };
+    w.engine.clear_exclusive();
+    *w.params.exclusive.write() = false;
+    note(state, refusal_text(refusal.kind, t()).into(), theme::AMBER);
+}
 
-    let mut on = running.unwrap_or(wanted);
+fn refusal_text(kind: RefusalKind, t: &Strings) -> &'static str {
+    match kind {
+        RefusalKind::NotAllowed => t.exclusive_not_allowed,
+        RefusalKind::InUse => t.exclusive_in_use,
+        RefusalKind::Format => t.exclusive_bad_format,
+        RefusalKind::Other => t.exclusive_fell_back,
+    }
+}
+
+fn exclusive_row(ui: &mut egui::Ui, w: &Wiring) {
+    let mut on = w.engine.exclusive();
     let mut changed = false;
     widgets::settings_row(ui, t().heading_exclusive, |ui| {
         changed = widgets::switch(ui, &mut on).changed();

@@ -491,6 +491,7 @@ impl<S: AudioSink> Worker<S> {
             min_period_frames: sink.min_period_frames(),
             exclusive: sink.exclusive(),
         });
+        metrics.set_exclusive_refusal(sink.exclusive_refusal().cloned());
         metrics.set_target(
             target_frames,
             level.floor,
@@ -508,6 +509,7 @@ impl<S: AudioSink> Worker<S> {
             min_period_frames: sink.min_period_frames(),
             queue_periods: config.device_queue_periods,
             exclusive: sink.exclusive(),
+            exclusive_refusal: sink.exclusive_refusal().map(|r| r.detail.clone()),
             target_ms: config.target_ms,
             target_frames,
             floor_frames: level.floor,

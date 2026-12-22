@@ -9,7 +9,10 @@ pub enum SinkError {
         requested: String,
         supported: String,
     },
-    StreamInit(String),
+    StreamInit {
+        detail: String,
+        code: i32,
+    },
     Stream(String),
     DeviceLost(String),
     MisalignedBuffer {
@@ -34,7 +37,7 @@ impl fmt::Display for SinkError {
                 requested,
                 supported,
             } => write!(f, "设备不支持请求的格式 {requested}，它只接受 {supported}"),
-            Self::StreamInit(m) => write!(f, "音频流初始化失败: {m}"),
+            Self::StreamInit { detail, .. } => write!(f, "音频流初始化失败: {detail}"),
             Self::Stream(m) => write!(f, "音频流出错: {m}"),
             Self::DeviceLost(m) => write!(f, "输出设备已失效: {m}"),
             Self::MisalignedBuffer { samples, channels } => write!(
@@ -64,14 +67,14 @@ impl From<windows::core::Error> for SinkError {
 #[cfg(windows)]
 impl SinkError {
     pub(crate) fn from_hresult(context: &str, e: windows::core::Error) -> Self {
-        Self::classify(context, e, Self::Stream)
+        Self::classify(context, e, |detail, _| Self::Stream(detail))
     }
 
     pub(crate) fn init_from_hresult(context: &str, e: windows::core::Error) -> Self {
-        Self::classify(context, e, Self::StreamInit)
+        Self::classify(context, e, |detail, code| Self::StreamInit { detail, code })
     }
 
-    fn classify(context: &str, e: windows::core::Error, fallback: fn(String) -> Self) -> Self {
+    fn classify(context: &str, e: windows::core::Error, fallback: fn(String, i32) -> Self) -> Self {
         let code = e.code().0;
         let detail = if context.is_empty() {
             format!("{e}")
@@ -87,7 +90,7 @@ impl SinkError {
         ) {
             Self::DeviceLost(detail)
         } else {
-            fallback(detail)
+            fallback(detail, code)
         }
     }
 }
@@ -102,7 +105,11 @@ mod tests {
         assert!(SinkError::DeviceNotFound("x".into()).is_recoverable());
 
         assert!(!SinkError::Stream("x".into()).is_recoverable());
-        assert!(!SinkError::StreamInit("x".into()).is_recoverable());
+        assert!(!SinkError::StreamInit {
+            detail: "x".into(),
+            code: 0
+        }
+        .is_recoverable());
         assert!(!SinkError::ComInit("x".into()).is_recoverable());
         assert!(!SinkError::Enumeration("x".into()).is_recoverable());
         assert!(!SinkError::MisalignedBuffer {

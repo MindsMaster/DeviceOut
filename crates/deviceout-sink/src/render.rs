@@ -1,9 +1,10 @@
 use std::ptr;
 
-use windows::core::Interface;
+use windows::core::{Interface, HRESULT};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     IAudioClient, IAudioClient3, IAudioRenderClient, IMMDevice, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED,
+    AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED, AUDCLNT_E_UNSUPPORTED_FORMAT,
     AUDCLNT_SHAREMODE, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, WAVEFORMATEX,
 };
@@ -13,7 +14,7 @@ use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::device::{SampleFormat, StreamFormat};
 use crate::error::SinkError;
-use crate::options::{device_queue_limit, SinkOptions};
+use crate::options::{device_queue_limit, ExclusiveRefusal, RefusalKind, SinkOptions};
 use crate::wasapi::{find_device_by_id, parse_format, ComGuard};
 use crate::{AudioSink, WriteReport};
 
@@ -62,6 +63,7 @@ pub struct WasapiSink {
     min_period_frames: usize,
     queue_limit: usize,
     exclusive: bool,
+    refusal: Option<ExclusiveRefusal>,
     running: bool,
     _com: ComGuard,
 }
@@ -232,22 +234,39 @@ unsafe fn open_stream(
     })
 }
 
+fn refusal_of(error: &SinkError) -> ExclusiveRefusal {
+    let kind = match error {
+        SinkError::StreamInit { code, .. } => match HRESULT(*code) {
+            AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED => RefusalKind::NotAllowed,
+            AUDCLNT_E_DEVICE_IN_USE => RefusalKind::InUse,
+            AUDCLNT_E_UNSUPPORTED_FORMAT => RefusalKind::Format,
+            _ => RefusalKind::Other,
+        },
+        _ => RefusalKind::Other,
+    };
+    ExclusiveRefusal {
+        kind,
+        detail: error.to_string(),
+    }
+}
+
 impl WasapiSink {
     pub fn open(device_id: &str, options: SinkOptions) -> Result<Self, SinkError> {
         let com = ComGuard::new()?;
         let device = find_device_by_id(device_id)?;
 
-        let stream = if options.exclusive {
-            match unsafe { open_stream(&device, &options, true) } {
-                Ok(stream) => Ok(stream),
-                Err(e) => {
-                    eprintln!("独占模式不可用，回落共享模式: {e}");
-                    unsafe { open_stream(&device, &options, false) }
-                }
-            }
+        let mut refusal = None;
+        let exclusive = if options.exclusive {
+            unsafe { open_stream(&device, &options, true) }
+                .map_err(|e| refusal = Some(refusal_of(&e)))
+                .ok()
         } else {
-            unsafe { open_stream(&device, &options, false) }
-        }?;
+            None
+        };
+        let stream = match exclusive {
+            Some(stream) => stream,
+            None => unsafe { open_stream(&device, &options, false) }?,
+        };
 
         let queue_limit = device_queue_limit(
             stream.period_frames,
@@ -264,6 +283,7 @@ impl WasapiSink {
             min_period_frames: stream.min_period_frames,
             queue_limit,
             exclusive: stream.exclusive,
+            refusal,
             running: false,
             _com: com,
         })
@@ -321,6 +341,10 @@ impl AudioSink for WasapiSink {
 
     fn exclusive(&self) -> bool {
         self.exclusive
+    }
+
+    fn exclusive_refusal(&self) -> Option<&ExclusiveRefusal> {
+        self.refusal.as_ref()
     }
 
     fn prefill_silence(&mut self) -> Result<usize, SinkError> {
@@ -452,6 +476,24 @@ mod tests {
         assert_eq!(duration_of(144, 48_000), 30_000);
         assert_eq!(frames_of(0, 48_000), 1);
         assert_eq!(duration_of(480, 0), 0);
+    }
+
+    #[test]
+    fn a_refused_exclusive_stream_names_its_cause() {
+        for (code, kind) in [
+            (
+                AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED,
+                RefusalKind::NotAllowed,
+            ),
+            (AUDCLNT_E_DEVICE_IN_USE, RefusalKind::InUse),
+            (AUDCLNT_E_UNSUPPORTED_FORMAT, RefusalKind::Format),
+            (HRESULT(-2147024809), RefusalKind::Other),
+        ] {
+            let e = windows::core::Error::from_hresult(code);
+            let refusal = refusal_of(&SinkError::init_from_hresult("独占", e));
+            assert_eq!(refusal.kind, kind);
+            assert!(refusal.detail.contains("独占"), "{}", refusal.detail);
+        }
     }
 
     fn rendered(fmt: SampleFormat, src: &[f32]) -> Vec<u8> {

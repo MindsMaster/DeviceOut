@@ -116,6 +116,7 @@ fn running_snapshot() -> UiState {
         target_frames: 4_096.0,
         min_target_frames: 1_216,
         exclusive: false,
+        exclusive_refusal: None,
         drift_ppm: Some(-1.77),
         raw_drift_ppm: -1.77,
         underruns: 3,
@@ -385,6 +386,7 @@ fn failed_snapshot() -> UiState {
         target_frames: 0.0,
         min_target_frames: 0,
         exclusive: false,
+        exclusive_refusal: None,
         drift_ppm: None,
         raw_drift_ppm: 0.0,
         underruns: 0,
@@ -547,6 +549,36 @@ fn a_blocked_updater_says_why_instead_of_the_last_result() {
             assert!(!status.is_empty() && !tip.is_empty(), "{}", lang.tag());
         }
         assert!(!s.feedback_on_github.is_empty(), "{}", lang.tag());
+    }
+}
+
+#[test]
+fn asking_for_exclusive_is_not_undone_by_the_shared_stream_it_replaces() {
+    let mut h = BodyHarness::new();
+    h.state.tab = TAB_TUNE;
+    h.wiring.engine.request_exclusive(true);
+    h.frame(Vec::new());
+    assert!(
+        h.wiring.engine.exclusive(),
+        "旧的共享流还没停就被当成独占失败"
+    );
+    assert!(h.state.note.is_none());
+}
+
+#[test]
+fn every_refusal_has_its_own_words_in_every_language() {
+    for lang in deviceout_i18n::Lang::ALL {
+        let texts = [
+            RefusalKind::NotAllowed,
+            RefusalKind::InUse,
+            RefusalKind::Format,
+            RefusalKind::Other,
+        ]
+        .map(|kind| refusal_text(kind, lang.strings()));
+        for (i, text) in texts.iter().enumerate() {
+            assert!(!text.is_empty(), "{}", lang.tag());
+            assert!(!texts[..i].contains(text), "{}: {text}", lang.tag());
+        }
     }
 }
 

@@ -32,7 +32,7 @@ impl EngineError {
                 SinkError::DeviceNotFound(_) => FaultKind::DeviceNotFound,
                 SinkError::Enumeration(_) => FaultKind::Enumeration,
                 SinkError::UnsupportedFormat { .. } => FaultKind::UnsupportedFormat,
-                SinkError::StreamInit(_) => FaultKind::StreamInit,
+                SinkError::StreamInit { .. } => FaultKind::StreamInit,
                 SinkError::Stream(_) | SinkError::MisalignedBuffer { .. } => FaultKind::Stream,
                 SinkError::DeviceLost(_) => FaultKind::DeviceLost,
             },

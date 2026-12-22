@@ -184,7 +184,7 @@ pub(super) fn session_diag(snap: Option<&UiState>, device_line: &str) -> String 
         .map(|v| format!("{v:.1}"))
         .unwrap_or_else(|| format!("raw {:.1}", s.raw_drift_ppm));
     format!(
-        "output_device={device_line}\nengine_state={:?}\nfill={:.1}%\nunderruns={}\noverruns={}\ndevice_starvations={}\ndropout_s={:.2}\nreconnects={}\nframes_discarded={}\nclamp={}\nlatency_ms={:.1}\ndrift_ppm={}\nring_frames={}\ntarget_frames={:.0}\nmin_target_frames={}\nexclusive={}\nperiod_frames={}\nsink_hz={:.0}\nengine_error={}",
+        "output_device={device_line}\nengine_state={:?}\nfill={:.1}%\nunderruns={}\noverruns={}\ndevice_starvations={}\ndropout_s={:.2}\nreconnects={}\nframes_discarded={}\nclamp={}\nlatency_ms={:.1}\ndrift_ppm={}\nring_frames={}\ntarget_frames={:.0}\nmin_target_frames={}\nexclusive={}\nexclusive_refused={}\nperiod_frames={}\nsink_hz={:.0}\nengine_error={}",
         s.state,
         s.fill_fraction * 100.0,
         s.underruns,
@@ -200,6 +200,7 @@ pub(super) fn session_diag(snap: Option<&UiState>, device_line: &str) -> String 
         s.target_frames,
         s.min_target_frames,
         s.exclusive,
+        s.exclusive_refusal.as_deref().unwrap_or("none"),
         s.period_frames,
         s.sink_rate_hz,
         deviceout_update::sanitize_user_paths(

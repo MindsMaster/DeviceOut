@@ -19,6 +19,20 @@ impl Default for SinkOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    NotAllowed,
+    InUse,
+    Format,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExclusiveRefusal {
+    pub kind: RefusalKind,
+    pub detail: String,
+}
+
 pub fn device_queue_limit(period_frames: usize, buffer_frames: usize, periods: u32) -> usize {
     let periods = periods.clamp(MIN_QUEUE_PERIODS, MAX_QUEUE_PERIODS) as usize;
     period_frames

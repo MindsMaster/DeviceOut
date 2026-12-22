@@ -7,6 +7,7 @@ use deviceout_core::{ring, RingProducer};
 use deviceout_engine::{
     min_total_ms, ring_capacity_for, EngineConfig, EngineHandle, EngineMetrics, SourceBus,
 };
+use deviceout_sink::ExclusiveRefusal;
 
 pub(crate) const DEFAULT_TARGET_MS: u32 = 80;
 pub(crate) const MAX_TARGET_MS: u32 = 1_000;
@@ -239,6 +240,10 @@ impl EngineController {
         let device = self.device.read().clone()?;
         let metrics = device.metrics.read().clone();
         metrics
+    }
+
+    pub(crate) fn take_exclusive_refusal(&self) -> Option<ExclusiveRefusal> {
+        self.metrics()?.take_exclusive_refusal()
     }
 
     pub(crate) fn note_host_drop(&self) {
