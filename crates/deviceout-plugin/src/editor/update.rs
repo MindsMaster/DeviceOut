@@ -1,273 +1,198 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use deviceout_i18n::{fill, t, Strings};
-use deviceout_update::{Blocked, Cmp, Task};
-use nih_plug_egui::egui;
+use deviceout_i18n::{fill, Strings};
+use deviceout_update::{Blocked, Cmp, PendingManifest, State, Task};
 
-use super::{note, theme, widgets, EditorUi, REPO_URL};
+use super::panel::{UpdateButton, UpdateRow};
+use super::REPO_URL;
 use crate::spawn;
 
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const INSTALL_COOLDOWN: Duration = Duration::from_secs(30);
-const VIEW_INTERVAL: Duration = Duration::from_secs(1);
+const SHOWN_INTERVAL: Duration = Duration::from_secs(1);
+const IDLE_INTERVAL: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Progress {
-    view: Option<View>,
+    known: Known,
+    read_at: Option<Instant>,
     install_started: Option<Instant>,
     busy_since: Option<Instant>,
     seen_attempt: Option<i64>,
+    failed: Option<Failed>,
 }
 
-struct View {
-    pending: Option<deviceout_update::PendingManifest>,
-    state: deviceout_update::State,
-    blocked: Option<Blocked>,
-    read_at: Instant,
+#[derive(Debug, Default)]
+pub(super) struct Known {
+    pub pending: Option<PendingManifest>,
+    pub state: State,
+    pub blocked: Option<Blocked>,
 }
 
-impl View {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Failed {
+    Check,
+    Install,
+}
+
+impl Known {
     fn read() -> Self {
         Self {
-            pending: deviceout_update::pending_ready().filter(|p| {
-                deviceout_update::cmp_latest(&p.version, env!("CARGO_PKG_VERSION")) == Cmp::Newer
-            }),
+            pending: deviceout_update::pending_ready()
+                .filter(|p| deviceout_update::cmp_latest(&p.version, CURRENT) == Cmp::Newer),
             state: deviceout_update::load_state(),
             blocked: deviceout_update::updater_blocked(),
-            read_at: Instant::now(),
         }
     }
-}
 
-fn refresh(state: &mut EditorUi) {
-    let stale = state
-        .update
-        .view
-        .as_ref()
-        .is_none_or(|v| v.read_at.elapsed() >= VIEW_INTERVAL);
-    if stale {
-        state.update.view = Some(View::read());
+    fn installable(&self) -> bool {
+        self.pending.is_some() && self.blocked.is_none()
     }
 }
 
-pub(super) fn row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathBuf>) {
-    let current = env!("CARGO_PKG_VERSION");
-    refresh(state);
-    let view = state.update.view.take().expect("refreshed above");
-    let pending = view.pending.clone();
-    let st = view.state.clone();
-    let blocked = view.blocked;
-    state.update.view = Some(view);
-    poll_busy(state, pending.is_some(), &st);
-    if pending.is_none()
-        || state
-            .update
+impl Progress {
+    pub(super) fn refresh(&mut self, settings_shown: bool) {
+        let interval = if settings_shown || self.busy_since.is_some() {
+            SHOWN_INTERVAL
+        } else {
+            IDLE_INTERVAL
+        };
+        if self.read_at.is_none_or(|at| at.elapsed() >= interval) {
+            self.known = Known::read();
+            self.read_at = Some(Instant::now());
+        }
+        self.poll_busy();
+        self.install_started = self
             .install_started
-            .is_some_and(|t| t.elapsed() >= INSTALL_COOLDOWN)
-    {
-        state.update.install_started = None;
+            .filter(|at| self.known.pending.is_some() && at.elapsed() < INSTALL_COOLDOWN);
     }
 
-    let (status, color, tip) = status_text(
-        current,
-        pending.as_ref(),
-        &st,
-        blocked,
-        state.update.busy_since.is_some(),
-        t(),
-    );
+    pub(super) fn has_updater(&self) -> bool {
+        self.known.blocked != Some(Blocked::NotInstalled)
+    }
 
-    let tooltip_width = ui.available_width();
-    ui.horizontal(|ui| {
-        ui.set_min_height(44.0);
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let checking = state.update.busy_since.is_some();
-        let action = if checking {
-            t().checking
+    pub(super) fn installable(&self) -> Option<&str> {
+        let ready = self.known.installable() && self.install_started.is_none();
+        let pending = self.known.pending.as_ref().filter(|_| ready)?;
+        Some(&pending.version)
+    }
+
+    pub(super) fn row(&self, t: &Strings) -> UpdateRow {
+        let checking = self.busy_since.is_some();
+        let (text, tip) = status_text(CURRENT, &self.known, checking, self.failed, t);
+        let button = if checking {
+            UpdateButton::Checking
+        } else if self.install_started.is_some() {
+            UpdateButton::Installing
+        } else if self.known.installable() {
+            UpdateButton::Install
         } else {
-            t().check_updates
+            UpdateButton::Check
         };
-        let action_w = button_width(ui, action);
-        let installable = pending.is_some() && blocked.is_none();
-        let install_w = if installable {
-            button_width(ui, t().install) + 8.0
-        } else {
-            0.0
+        UpdateRow { text, tip, button }
+    }
+
+    pub(super) fn check(&mut self, bundle: Option<&PathBuf>) {
+        let started = match bundle {
+            Some(bundle) => deviceout_update::spawn_updater(&Task::Check {
+                bundle: bundle.clone(),
+                now: true,
+            }),
+            None => Err(Blocked::NotInstalled),
         };
-        let left_w = (ui.available_width() - action_w - install_w).max(48.0);
-
-        ui.allocate_ui_with_layout(
-            egui::Vec2::new(left_w, 30.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(left_w);
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::Vec2::new(10.0, 14.0), egui::Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.0, color);
-                let label = ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&status)
-                            .size(11.5)
-                            .color(theme::TEXT_DIM),
-                    )
-                    .truncate(),
-                );
-                if let Some(tip) = tip {
-                    label.on_hover_ui(|ui| {
-                        ui.set_max_width(tooltip_width);
-                        ui.add(egui::Label::new(tip).wrap());
-                    });
-                }
-            },
-        );
-
-        ui.add_enabled_ui(!checking, |ui| {
-            if widgets::outline_button(ui, action).clicked() {
-                check_now(state, bundle, st.last_attempt);
-            }
-        });
-        if installable {
-            ui.add_enabled_ui(state.update.install_started.is_none(), |ui| {
-                if widgets::primary_button(ui, t().install).clicked() {
-                    install(state);
-                }
-            });
+        if self.accepted(started, Failed::Check) {
+            self.seen_attempt = self.known.state.last_attempt;
+            self.busy_since = Some(Instant::now());
         }
-    });
-}
+    }
 
-fn button_width(ui: &egui::Ui, label: &str) -> f32 {
-    ui.painter()
-        .layout_no_wrap(
-            label.to_string(),
-            egui::FontId::proportional(12.5),
-            theme::TEXT,
-        )
-        .size()
-        .x
-        + 24.0
-}
-
-fn check_now(state: &mut EditorUi, bundle: Option<&PathBuf>, last_attempt: Option<i64>) {
-    let started = match bundle {
-        Some(bundle) => deviceout_update::spawn_updater(&Task::Check {
-            bundle: bundle.clone(),
-            now: true,
-        }),
-        None => Err(Blocked::NotInstalled),
-    };
-    state.update.view = None;
-    match started {
-        Ok(()) => {
-            state.update.seen_attempt = last_attempt;
-            state.update.busy_since = Some(Instant::now());
+    pub(super) fn install(&mut self) {
+        let started = deviceout_update::spawn_updater(&Task::ApplyPending);
+        if self.accepted(started, Failed::Install) {
+            self.install_started = Some(Instant::now());
         }
-        Err(blocked) => explain(state, blocked, t().check_failed),
     }
-}
 
-fn install(state: &mut EditorUi) {
-    state.update.view = None;
-    match deviceout_update::spawn_updater(&Task::ApplyPending) {
-        Ok(()) => state.update.install_started = Some(Instant::now()),
-        Err(blocked) => explain(state, blocked, t().install_failed),
+    fn accepted(&mut self, started: Result<(), Blocked>, what: Failed) -> bool {
+        self.read_at = None;
+        self.failed = (started == Err(Blocked::Failed)).then_some(what);
+        if started == Err(Blocked::NotInstalled) {
+            spawn::open_url(format!("{REPO_URL}/releases/latest"));
+        }
+        started.is_ok()
     }
-}
 
-fn explain(state: &mut EditorUi, blocked: Blocked, failed: &str) {
-    match blocked {
-        Blocked::NotInstalled => spawn::open_url(format!("{REPO_URL}/releases/latest")),
-        Blocked::HostElevated => note(state, t().update_elevated_tip.into(), theme::AMBER),
-        Blocked::Failed => note(state, failed.into(), theme::RED),
-    }
-}
-
-fn poll_busy(state: &mut EditorUi, has_pending: bool, st: &deviceout_update::State) {
-    let Some(started) = state.update.busy_since else {
-        return;
-    };
-    let elapsed = started.elapsed();
-    let ran = st.last_attempt.is_some() && st.last_attempt != state.update.seen_attempt;
-    let finished = has_pending
-        || (ran && st.last_error.is_some())
-        || (ran
-            && st
-                .last_check
-                .zip(st.last_attempt)
-                .is_some_and(|(check, attempt)| check >= attempt));
-    if (finished && elapsed >= Duration::from_millis(400)) || elapsed >= Duration::from_secs(60) {
-        state.update.busy_since = None;
+    fn poll_busy(&mut self) {
+        let Some(started) = self.busy_since else {
+            return;
+        };
+        let state = &self.known.state;
+        let elapsed = started.elapsed();
+        let ran = state.last_attempt.is_some() && state.last_attempt != self.seen_attempt;
+        let finished = self.known.pending.is_some()
+            || (ran && state.last_error.is_some())
+            || (ran
+                && state
+                    .last_check
+                    .zip(state.last_attempt)
+                    .is_some_and(|(check, attempt)| check >= attempt));
+        if (finished && elapsed >= Duration::from_millis(400)) || elapsed >= Duration::from_secs(60)
+        {
+            self.busy_since = None;
+        }
     }
 }
 
 pub(super) fn status_text(
     current: &str,
-    pending: Option<&deviceout_update::PendingManifest>,
-    st: &deviceout_update::State,
-    blocked: Option<Blocked>,
-    busy: bool,
+    known: &Known,
+    checking: bool,
+    failed: Option<Failed>,
     t: &Strings,
-) -> (String, egui::Color32, Option<String>) {
-    if busy {
-        return (t.checking_status.into(), theme::TEXT_DIM, None);
+) -> (String, Option<String>) {
+    let with_tip = |text: &str, tip: &str| (text.to_string(), Some(tip.to_string()));
+    let state = &known.state;
+    let newer = state
+        .last_latest
+        .as_deref()
+        .filter(|latest| deviceout_update::cmp_latest(latest, current) == Cmp::Newer);
+
+    if checking {
+        return (t.checking_status.into(), None);
     }
-    match blocked {
-        Some(Blocked::NotInstalled) => {
-            return (
-                t.update_manual.into(),
-                theme::TEXT_DIM,
-                Some(t.update_manual_tip.into()),
-            );
+    match (known.blocked, newer) {
+        (Some(Blocked::NotInstalled), _) => {
+            return with_tip(t.update_manual, t.update_manual_tip);
         }
-        Some(Blocked::HostElevated) => {
-            return (
-                t.update_elevated.into(),
-                theme::AMBER,
-                Some(t.update_elevated_tip.into()),
-            );
+        (Some(Blocked::HostElevated), Some(latest)) => {
+            let text = fill(t.update_available, &[("version", latest)]);
+            return with_tip(&text, t.update_elevated_tip);
         }
-        Some(Blocked::Failed) | None => {}
-    }
-    if let Some(pending) = pending {
-        return (
-            fill(t.update_ready, &[("version", &pending.version)]),
-            theme::AMBER,
-            Some(t.update_ready_tip.into()),
-        );
-    }
-    if st.last_install_error.is_some() {
-        return (
-            t.install_failed.into(),
-            theme::RED,
-            Some(t.install_failed_tip.into()),
-        );
-    }
-    if st.last_error.is_some() {
-        return (
-            t.check_failed.into(),
-            theme::RED,
-            Some(t.check_failed_tip.into()),
-        );
-    }
-    if let Some(latest) = st.last_latest.as_deref() {
-        match deviceout_update::cmp_latest(latest, current) {
-            Cmp::Newer => {
-                return (
-                    fill(t.update_available, &[("version", latest)]),
-                    theme::AMBER,
-                    None,
-                );
-            }
-            Cmp::EqualOrOlder => {
-                return (
-                    fill(t.up_to_date, &[("version", current)]),
-                    theme::TEXT_DIM,
-                    None,
-                );
-            }
-            Cmp::Invalid => {}
+        (Some(Blocked::HostElevated), None) => {
+            return with_tip(t.update_elevated, t.update_elevated_tip);
         }
+        (Some(Blocked::Failed) | None, _) => {}
     }
-    (format!("v{current}"), theme::TEXT_DIM, None)
+    if failed == Some(Failed::Install) {
+        return with_tip(t.install_failed, t.install_failed_tip);
+    }
+    if let Some(pending) = &known.pending {
+        let text = fill(t.update_ready, &[("version", &pending.version)]);
+        return with_tip(&text, t.update_ready_tip);
+    }
+    if state.last_install_error.is_some() {
+        return with_tip(t.install_failed, t.install_failed_tip);
+    }
+    if state.last_error.is_some() || failed.is_some() {
+        return with_tip(t.check_failed, t.check_failed_tip);
+    }
+    if let Some(latest) = newer {
+        return (fill(t.update_available, &[("version", latest)]), None);
+    }
+    let known_latest = state.last_latest.as_deref();
+    if known_latest.map(|l| deviceout_update::cmp_latest(l, current)) == Some(Cmp::EqualOrOlder) {
+        return (fill(t.up_to_date, &[("version", current)]), None);
+    }
+    (format!("v{current}"), None)
 }

@@ -6,6 +6,7 @@ use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use parking_lot::RwLock;
 
+use deviceout_core::{level_clock_s, LevelHistory, LevelMeter};
 use deviceout_engine::EngineConfig;
 use deviceout_update::Task;
 
@@ -18,17 +19,20 @@ mod spawn;
 pub(crate) use devices::Devices;
 pub(crate) use engine_ctl::{
     min_target_ms, EngineController, DEFAULT_QUEUE_PERIODS, DEFAULT_TARGET_MS, MAX_TARGET_MS,
-    QUEUE_PERIOD_STEPS, TARGET_MS_STEPS,
+    QUEUE_PERIOD_STEPS,
 };
 pub(crate) use heartbeat::Heartbeat;
 
-const EDITOR_WIDTH: u32 = 440;
-const EDITOR_HEIGHT: u32 = 600;
+const EDITOR_WIDTH: u32 = 760;
+const EDITOR_HEIGHT: u32 = 480;
 
 pub struct DeviceOut {
     params: Arc<DeviceOutParams>,
     engine: Arc<EngineController>,
     scratch: Vec<f32>,
+    channels: usize,
+    meter: LevelMeter,
+    levels: Arc<LevelHistory>,
     devices: Arc<Devices>,
     heartbeat: Option<Heartbeat>,
 }
@@ -77,6 +81,9 @@ impl Default for DeviceOut {
             params: Arc::new(DeviceOutParams::default()),
             engine: Arc::new(EngineController::default()),
             scratch: Vec::new(),
+            channels: 2,
+            meter: LevelMeter::new(48_000.0),
+            levels: Arc::default(),
             devices: Arc::default(),
             heartbeat: None,
         }
@@ -108,6 +115,7 @@ impl Plugin for DeviceOut {
             params: Arc::clone(&self.params),
             engine: Arc::clone(&self.engine),
             devices: Arc::clone(&self.devices),
+            levels: Arc::clone(&self.levels),
         })
     }
 
@@ -128,6 +136,8 @@ impl Plugin for DeviceOut {
         let source_rate = f64::from(buffer_config.sample_rate);
 
         self.scratch = vec![0.0; buffer_config.max_buffer_size as usize * channels];
+        self.channels = channels;
+        self.meter = LevelMeter::new(source_rate);
 
         self.devices.scan();
 
@@ -176,23 +186,26 @@ impl Plugin for DeviceOut {
         _aux: &mut AuxiliaryBuffers,
         _context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        let mut n = 0;
+        for channel_samples in buffer.iter_samples() {
+            for sample in channel_samples {
+                if n >= self.scratch.len() {
+                    break;
+                }
+                self.scratch[n] = *sample;
+                n += 1;
+            }
+        }
+        let block = &self.scratch[..n];
+        self.meter
+            .record(block, self.channels, level_clock_s(), &self.levels);
+
         let Some(mut guard) = self.engine.producer().try_lock() else {
             self.engine.note_host_drop();
             return ProcessStatus::Normal;
         };
         if let Some(producer) = guard.as_mut() {
-            let mut n = 0;
-            for channel_samples in buffer.iter_samples() {
-                for sample in channel_samples {
-                    if n >= self.scratch.len() {
-                        break;
-                    }
-                    self.scratch[n] = *sample;
-                    n += 1;
-                }
-            }
-
-            producer.push(&self.scratch[..n]);
+            producer.push(block);
         }
 
         ProcessStatus::Normal

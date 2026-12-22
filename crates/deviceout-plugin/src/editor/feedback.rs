@@ -1,181 +1,72 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use deviceout_i18n::t;
 use deviceout_update::outbox::FeedbackKind;
-use deviceout_update::{Blocked, Task};
-use nih_plug_egui::egui;
-use parking_lot::Mutex;
+use deviceout_update::Task;
 
-use crate::spawn;
+use super::Snapshot;
 
-#[cfg(windows)]
-use super::win_prompt;
-use super::{note, theme, widgets, EditorUi, UiState, REPO_URL};
+const PATIENCE: Duration = Duration::from_secs(25);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Progress {
-    prompt: Option<Wait>,
-    pub(super) sending: Option<(String, Instant)>,
+    sending: Option<(String, Instant)>,
+    pub(super) note: String,
 }
 
-type PromptResult = Arc<Mutex<Option<Option<(String, String)>>>>;
+impl Progress {
+    pub(super) fn busy(&self) -> bool {
+        self.sending.is_some()
+    }
 
-struct Wait {
-    kind: FeedbackKind,
-    diag: Option<String>,
-    done: PromptResult,
-    #[cfg(windows)]
-    window: win_prompt::PromptWindow,
-    #[cfg(windows)]
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-#[cfg(windows)]
-impl Drop for Wait {
-    fn drop(&mut self) {
-        win_prompt::close_prompt(&self.window);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+    pub(super) fn send(
+        &mut self,
+        kind: FeedbackKind,
+        message: &str,
+        contact: &str,
+        diag: Option<String>,
+    ) -> bool {
+        match queue(kind, message, contact, diag) {
+            Ok(id) => {
+                if deviceout_update::spawn_updater(&Task::SendOutbox).is_ok() {
+                    self.sending = Some((id, Instant::now()));
+                    self.note = t().sending.into();
+                } else {
+                    self.note = t().saved_will_retry.into();
+                }
+                true
+            }
+            Err(message) => {
+                self.note = message;
+                false
+            }
         }
     }
-}
 
-pub(super) fn row(
-    ui: &mut egui::Ui,
-    state: &mut EditorUi,
-    bundle: Option<&Path>,
-    snap: Option<&UiState>,
-    device_line: &str,
-) {
-    let waiting = state.feedback.prompt.is_some();
-    ui.add_enabled_ui(!waiting, |ui| {
-        ui.columns(2, |cols| {
-            if widgets::outline_button_fill(&mut cols[0], t().report_bug).clicked() {
-                open(state, FeedbackKind::Bug, bundle, snap, device_line);
-            }
-            if widgets::outline_button_fill(&mut cols[1], t().feature_request).clicked() {
-                open(state, FeedbackKind::Feature, bundle, snap, device_line);
-            }
-        });
-    });
-}
-
-fn open(
-    state: &mut EditorUi,
-    kind: FeedbackKind,
-    bundle: Option<&Path>,
-    snap: Option<&UiState>,
-    device_line: &str,
-) {
-    if deviceout_update::updater_blocked() == Some(Blocked::NotInstalled) {
-        spawn::open_url(format!("{REPO_URL}/issues/new"));
-        note(state, t().feedback_on_github.into(), theme::TEXT_DIM);
-        return;
-    }
-    #[cfg(windows)]
-    {
-        let diag = match kind {
-            FeedbackKind::Bug => Some(compose_diag(bundle, snap, device_line)),
-            FeedbackKind::Feature => None,
-        };
-        let done = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&done);
-        let window: win_prompt::PromptWindow = Arc::default();
-        let window_for_thread = Arc::clone(&window);
-        let is_bug = kind == FeedbackKind::Bug;
-        let thread = std::thread::Builder::new()
-            .name("deviceout-feedback".into())
-            .spawn(move || {
-                let result = win_prompt::run_feedback(is_bug, &window_for_thread);
-                *slot.lock() = Some(result);
-            });
-        let Ok(thread) = thread else {
-            state.note = Some((
-                Instant::now(),
-                t().feedback_window_failed.into(),
-                theme::RED,
-            ));
+    pub(super) fn poll(&mut self) {
+        let Some((id, since)) = &self.sending else {
             return;
         };
-        state.feedback.prompt = Some(Wait {
-            kind,
-            diag,
-            done,
-            window,
-            thread: Some(thread),
-        });
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (state, kind, bundle, snap, device_line);
-    }
-}
-
-pub(super) fn poll(state: &mut EditorUi) {
-    poll_prompt(state);
-    poll_send(state);
-}
-
-fn poll_prompt(state: &mut EditorUi) {
-    let Some(wait) = state.feedback.prompt.as_ref() else {
-        return;
-    };
-    let Some(result) = wait.done.lock().take() else {
-        return;
-    };
-    let mut wait = state.feedback.prompt.take().expect("checked above");
-    let Some((message, contact)) = result else {
-        return;
-    };
-    let message = message.trim();
-    if message.is_empty() {
-        return;
-    }
-    match queue(wait.kind, message, &contact, wait.diag.take()) {
-        Ok(id) => {
-            if deviceout_update::spawn_updater(&Task::SendOutbox).is_ok() {
-                state.feedback.sending = Some((id, Instant::now()));
-                note(state, t().sending.into(), theme::TEXT_DIM);
-            } else {
-                note(state, t().saved_will_retry.into(), theme::AMBER);
-            }
-        }
-        Err(msg) => {
-            state.feedback.sending = None;
-            state.note = Some((Instant::now(), msg, theme::RED));
-        }
+        let outcome = if outbox_file(&deviceout_update::sent_dir(), id).is_file() {
+            t().sent
+        } else if outbox_file(&deviceout_update::failed_dir(), id).is_file() {
+            t().send_failed
+        } else if since.elapsed() >= PATIENCE {
+            t().saved_will_retry
+        } else {
+            return;
+        };
+        self.sending = None;
+        self.note = outcome.into();
     }
 }
 
-fn poll_send(state: &mut EditorUi) {
-    let Some((id, since)) = state.feedback.sending.as_ref() else {
-        return;
-    };
-    let id = id.clone();
-    let elapsed = since.elapsed();
-    if outbox_file(&deviceout_update::sent_dir(), &id).is_file() {
-        state.feedback.sending = None;
-        state.note = Some((Instant::now(), t().sent.into(), theme::GREEN));
-        return;
-    }
-    if outbox_file(&deviceout_update::failed_dir(), &id).is_file() {
-        state.feedback.sending = None;
-        state.note = Some((Instant::now(), t().send_failed.into(), theme::RED));
-        return;
-    }
-    if elapsed >= Duration::from_secs(25) {
-        state.feedback.sending = None;
-        state.note = Some((Instant::now(), t().saved_will_retry.into(), theme::AMBER));
-    }
-}
-
-fn outbox_file(dir: &std::path::Path, id: &str) -> PathBuf {
+fn outbox_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.json"))
 }
 
-pub(super) fn session_diag(snap: Option<&UiState>, device_line: &str) -> String {
+pub(super) fn session_diag(snap: Option<&Snapshot>, device_line: &str) -> String {
     let Some(s) = snap else {
         return format!("engine=idle\noutput_device={device_line}");
     };
@@ -209,7 +100,11 @@ pub(super) fn session_diag(snap: Option<&UiState>, device_line: &str) -> String 
     )
 }
 
-fn compose_diag(bundle: Option<&Path>, snap: Option<&UiState>, device_line: &str) -> String {
+pub(super) fn compose_diag(
+    bundle: Option<&Path>,
+    snap: Option<&Snapshot>,
+    device_line: &str,
+) -> String {
     let base = deviceout_update::build_diagnostics(bundle, env!("CARGO_PKG_VERSION"));
     format!(
         "{base}\n--- session ---\n{}",

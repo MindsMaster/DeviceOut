@@ -5,52 +5,57 @@ use std::time::{Duration, Instant};
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, egui};
 
-use deviceout_engine::{EngineState, Fault, FaultKind};
+use deviceout_core::{level_clock_s, LevelHistory, LEVEL_BLOCK_S};
+use deviceout_engine::{EngineState, Fault, FaultKind, ASSUMED_PERIOD_MS};
 use deviceout_i18n::{fill, t, Strings};
-use deviceout_sink::{RefusalKind, SampleFormat, StreamFormat};
+use deviceout_sink::{DeviceInfo, RefusalKind, SampleFormat, StreamFormat};
+use deviceout_update::outbox::FeedbackKind;
 
 use crate::{
     spawn, DeviceOutParams, Devices, EngineController, DEFAULT_QUEUE_PERIODS, DEFAULT_TARGET_MS,
-    MAX_TARGET_MS, QUEUE_PERIOD_STEPS, TARGET_MS_STEPS,
+    MAX_TARGET_MS, QUEUE_PERIOD_STEPS,
 };
-use deviceout_engine::ASSUMED_PERIOD_MS;
 
+mod draw;
 mod feedback;
 mod fonts;
+mod motion;
+mod panel;
+#[cfg(test)]
+mod panel_tests;
 #[cfg(test)]
 mod tests;
-mod theme;
 mod update;
-mod widgets;
-#[cfg(windows)]
-mod win_prompt;
+mod wave;
+mod window;
 
-type SharedDevices = Arc<Devices>;
+use panel::{Action, Alert, DeviceRow, Link, Panel, Status, View};
+use wave::Track;
 
-const MS: &str = "ms";
-const PPM: &str = "ppm";
-const COMBO_WIDTH: f32 = 118.0;
-const AT_TARGET_TOLERANCE: f64 = 0.03;
-const MAX_ALERTS: usize = 1;
-const TAB_TUNE: usize = 1;
-const TAB_ABOUT: usize = 2;
 const REPO_URL: &str = "https://github.com/MindsMaster/DeviceOut";
 const AUTHOR_EMAIL: &str = "an5w1r@163.com";
 const QQ_GROUP: &str = "1046048297";
 const DISCORD_URL: &str = "https://discord.invite.azuramc.cc";
 const QQ_GROUP_URL: &str = "https://qun.qq.com/universal-share/share?ac=1&authKey=QEsKQUh0Z2dhNgn2lQDrnRRGD0MALQvTfF3FPr5ZYOv8i/lKdNp8G6gjTgYrD/Rw&busi_data=eyJncm91cENvZGUiOiIxMDQ2MDQ4Mjk3IiwidG9rZW4iOiJRR3lINzRUTUt0U2M0bDRkeTRhTERCT0ZscFlsTUxBNm9TdjUwelYxZXN2dzdUWUlyWnY0Mi9oOHI3c2JBOEYrIiwidWluIjoiMTE3MzM0ODYxMCJ9&data=EuNu7PewjDdMH0GF2GuEOYyIXT8iT25RJajcGVD3qL5LXkiATxSyzB-gdxqgbbFkbRvkyzoiJQ_sJ8-tBfFbSuW4NYFdjzdIr5Z1E8reAiM&svctype=5&tempid=h5_group_info";
 
+const DROPOUT_SHOWN: Duration = Duration::from_secs(30);
+const QUIET_LEVEL: f32 = 0.01;
+const QUIET_S: f64 = 2.0;
+const ORIGIN_FOLLOW: f64 = 0.05;
+const ORIGIN_JUMP_S: f64 = 0.1;
+
 pub(crate) struct Wiring {
     pub params: Arc<DeviceOutParams>,
     pub engine: Arc<EngineController>,
-    pub devices: SharedDevices,
+    pub devices: Arc<Devices>,
+    pub levels: Arc<LevelHistory>,
 }
 
-struct UiState {
+struct Snapshot {
+    stream: usize,
     state: EngineState,
     error: Option<Fault>,
     fill_fraction: f64,
-    target_fraction: f64,
     capacity_frames: u64,
     target_frames: f64,
     min_target_frames: u64,
@@ -64,34 +69,47 @@ struct UiState {
     clamp_events: u64,
     sink_rate_hz: f64,
     period_frames: u64,
-    min_period_frames: u64,
     latency_ms: f64,
     device_starvations: u64,
     reconnects: u64,
     frames_discarded: u64,
 }
 
+#[derive(Default)]
 struct EditorUi {
+    panel: Panel,
+    window: window::Window,
     update: update::Progress,
     feedback: feedback::Progress,
-    telemetry_opt_in: bool,
-    tab: usize,
-    target_drag: Option<u32>,
-    queue_drag: Option<u32>,
-    note: Option<(Instant, String, egui::Color32)>,
+    dropouts: Dropouts,
+    notice: Option<(egui::Color32, String)>,
+    dismissed_update: Option<String>,
+    origins: [Option<f64>; 2],
 }
 
-impl Default for EditorUi {
-    fn default() -> Self {
-        Self {
-            update: update::Progress::default(),
-            feedback: feedback::Progress::default(),
-            telemetry_opt_in: deviceout_update::telemetry::is_enabled(),
-            tab: 0,
-            target_drag: None,
-            queue_drag: None,
-            note: None,
+#[derive(Debug, Default)]
+struct Dropouts {
+    seen: Option<(usize, u64)>,
+    alert_since: Option<Instant>,
+}
+
+impl Dropouts {
+    fn watch(&mut self, snap: Option<&Snapshot>, now: Instant) {
+        if let Some(s) = snap {
+            let count = s.underruns + s.overruns;
+            let known = match self.seen {
+                Some((stream, count)) if stream == s.stream => count,
+                Some(_) => 0,
+                None => count,
+            };
+            if count > known {
+                self.alert_since = Some(now);
+            }
+            self.seen = Some((s.stream, count));
         }
+        self.alert_since = self
+            .alert_since
+            .filter(|since| now.duration_since(*since) < DROPOUT_SHOWN);
     }
 }
 
@@ -102,60 +120,279 @@ pub(crate) fn create(w: Wiring) -> Option<Box<dyn Editor>> {
     create_egui_editor(
         editor_state,
         EditorUi::default(),
-        |ctx, _| theme::install(ctx),
+        |ctx, ui| {
+            install(ctx);
+            ui.panel.reopen(window::motion_reduced());
+            ui.window = window::Window::default();
+        },
         move |ctx, _setter, state| {
-            ctx.request_repaint_after(Duration::from_millis(100));
-
-            let snap = snapshot(&w.engine);
+            if state.window.hidden() {
+                return;
+            }
             egui::CentralPanel::default()
-                .frame(theme::root_frame())
+                .frame(egui::Frame::NONE)
                 .show(ctx, |ui| {
-                    body(ui, state, &w, bundle.as_ref(), snap.as_ref())
+                    state.window.look_up(ui.painter());
+                    body(ui, state, &w, bundle.as_ref());
                 });
+            if let Some(ime) = ctx.output(|o| o.ime) {
+                state
+                    .window
+                    .place_ime(ime.cursor_rect, ctx.pixels_per_point());
+            }
         },
     )
 }
 
-fn body(
-    ui: &mut egui::Ui,
+fn install(ctx: &egui::Context) {
+    fonts::install(ctx, deviceout_i18n::current().script());
+    egui_extras::install_image_loaders(ctx);
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    ctx.style_mut(|style| {
+        style.spacing.scroll = egui::style::ScrollStyle::floating();
+        style.visuals = egui::Visuals::dark();
+        style.visuals.selection.bg_fill = draw::rgba(255.0, 122.0, 74.0, 0.35);
+        style.visuals.text_cursor.stroke = egui::Stroke::new(1.5_f32, draw::ACCENT);
+    });
+}
+
+fn body(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, bundle: Option<&PathBuf>) {
+    keep_above_floor(w);
+    if let Some(refusal) = w.engine.take_exclusive_refusal() {
+        w.engine.clear_exclusive();
+        *w.params.exclusive.write() = false;
+        state.notice = Some((draw::AMBER, refusal_text(refusal.kind, t()).into()));
+    }
+    let snap = snapshot(&w.engine);
+    state.dropouts.watch(snap.as_ref(), Instant::now());
+    state.update.refresh(state.panel.settings_shown());
+    state.feedback.poll();
+    if !state.panel.feedback_shown() && !state.feedback.busy() {
+        state.feedback.note.clear();
+    }
+
+    let device_levels = w.engine.device_levels();
+    let now_s = level_clock_s();
+    let histories = [Some(&w.levels), device_levels.as_ref()];
+    for (origin, history) in state.origins.iter_mut().zip(histories) {
+        *origin = history.map(|h| follow_origin(*origin, h.origin_s()));
+    }
+    let origins = state.origins;
+    let level = |track: usize, ago_s: f64| {
+        let (Some(history), Some(origin)) = (histories[track], origins[track]) else {
+            return 0.0;
+        };
+        history.at((now_s - ago_s - origin) / LEVEL_BLOCK_S)
+    };
+
+    let devices = w.devices.read();
+    let device_id = w.params.device_id.read().clone();
+    let device = devices.iter().find(|d| d.id == device_id);
+    let floor_ms = w.engine.target_floor_ms();
+    let latency_ms = w.engine.target_ms();
+    let view = View {
+        t: t(),
+        preference: deviceout_i18n::preference(),
+        lang: deviceout_i18n::current(),
+        status: status(snap.as_ref(), || is_quiet(|ago_s| level(0, ago_s))),
+        device: match device {
+            Some(d) => split_name(&d.name).0.to_string(),
+            None if device_id.is_empty() => t().no_device.into(),
+            None => t().saved_device_unavailable.into(),
+        },
+        devices: devices.iter().map(device_row).collect(),
+        latency_ms,
+        floor_ms,
+        ceiling_ms: MAX_TARGET_MS.max(floor_ms),
+        default_ms: DEFAULT_TARGET_MS,
+        period_ms: device_period_ms(snap.as_ref()),
+        queue_periods: w.engine.queue_periods(),
+        queue_steps: QUEUE_PERIOD_STEPS,
+        exclusive: w.engine.exclusive(),
+        alert: alert(state, snap.as_ref(), latency_ms),
+        format: device.map_or_else(|| "\u{2014}".into(), |d| mix_format_text(&d.mix_format)),
+        telemetry: deviceout_update::telemetry::is_enabled(),
+        update: state.update.row(t()),
+        feedback_in_app: state.update.has_updater(),
+        feedback_note: state.feedback.note.clone(),
+        feedback_busy: state.feedback.busy(),
+        levels: &|track, _, ago_s| match track {
+            Track::Host => level(0, ago_s),
+            Track::Device => level(1, ago_s),
+        },
+        device_id,
+    };
+    let actions = state.panel.show(ui, &view);
+    let line = device.map_or_else(
+        || {
+            if view.device_id.is_empty() {
+                "none".into()
+            } else {
+                view.device_id.clone()
+            }
+        },
+        |d| format!("{} | {}", d.name, d.mix_format),
+    );
+    drop(view);
+    drop(devices);
+
+    for action in actions {
+        apply(ui.ctx(), state, w, bundle, snap.as_ref(), &line, action);
+    }
+}
+
+fn apply(
+    ctx: &egui::Context,
     state: &mut EditorUi,
     w: &Wiring,
     bundle: Option<&PathBuf>,
-    snap: Option<&UiState>,
+    snap: Option<&Snapshot>,
+    device_line: &str,
+    action: Action,
 ) {
-    poll_refusal(state, w);
-    header(ui, snap);
-    ui.add_space(8.0);
-    status_card(ui, snap);
-    ui.add_space(8.0);
-
-    let labels = [t().tab_run, t().tab_tune, t().tab_about];
-    widgets::tab_bar(ui, &mut state.tab, &labels);
-    ui.add_space(8.0);
-
-    match state.tab {
-        TAB_TUNE => tune_pane(ui, state, w, snap),
-        TAB_ABOUT => about_pane(ui, state, bundle, snap, w),
-        _ => run_pane(ui, w, snap),
-    }
-
-    if let Some((at, text, color)) = state.note.as_ref() {
-        let keep = state.feedback.sending.is_some() || at.elapsed() < Duration::from_secs(4);
-        if keep {
-            widgets::toast(ui.ctx(), text, *color);
+    match action {
+        Action::PickDevice(id) => {
+            if *w.params.device_id.read() != id {
+                *w.params.device_id.write() = id.clone();
+                w.engine.set_device_async(id);
+            }
+        }
+        Action::RefreshDevices => w.devices.scan_async(),
+        Action::Latency(ms) => *w.params.target_ms.write() = w.engine.request_target_ms(ms),
+        Action::Queue(periods) => {
+            *w.params.queue_periods.write() = w.engine.request_queue_periods(periods);
+        }
+        Action::Exclusive(on) => {
+            w.engine.request_exclusive(on);
+            *w.params.exclusive.write() = on;
+        }
+        Action::RestoreDefaults => {
+            *w.params.queue_periods.write() = w.engine.request_queue_periods(DEFAULT_QUEUE_PERIODS);
+            *w.params.target_ms.write() = w.engine.request_target_ms(DEFAULT_TARGET_MS);
+            w.engine.request_exclusive(false);
+            *w.params.exclusive.write() = false;
+        }
+        Action::DismissAlert => {
+            if state.notice.take().is_some() || state.dropouts.alert_since.take().is_some() {
+                return;
+            }
+            state.dismissed_update = state.update.installable().map(Into::into);
+        }
+        Action::Language(preference) => {
+            deviceout_i18n::set_preference(preference);
+            fonts::install(ctx, deviceout_i18n::current().script());
+        }
+        Action::Telemetry(on) => deviceout_update::telemetry::set_enabled(on),
+        Action::CheckUpdate => state.update.check(bundle),
+        Action::InstallUpdate => state.update.install(),
+        Action::Open(link) => match link {
+            Link::GitHub => spawn::open_url(REPO_URL),
+            Link::Discord => spawn::open_url(DISCORD_URL),
+            Link::QqGroup => spawn::open_url(QQ_GROUP_URL),
+            Link::Email => spawn::open_url(format!("mailto:{AUTHOR_EMAIL}")),
+        },
+        Action::FeedbackOnGitHub => {
+            spawn::open_url(format!("{REPO_URL}/issues/new"));
+            state.notice = Some((draw::TEXT_DIM, t().feedback_on_github.into()));
+        }
+        Action::SendFeedback {
+            kind,
+            message,
+            contact,
+        } => {
+            let diag = (kind == FeedbackKind::Bug)
+                .then(|| feedback::compose_diag(bundle.map(|p| p.as_path()), snap, device_line));
+            if state.feedback.send(kind, &message, &contact, diag) {
+                state.panel.sent();
+            }
         }
     }
 }
 
-fn snapshot(engine: &EngineController) -> Option<UiState> {
+fn keep_above_floor(w: &Wiring) {
+    let wanted = w.engine.target_ms();
+    if wanted < w.engine.target_floor_ms() {
+        *w.params.target_ms.write() = w.engine.request_target_ms(wanted);
+    }
+}
+
+fn follow_origin(shown: Option<f64>, origin_s: f64) -> f64 {
+    match shown {
+        Some(shown) if (origin_s - shown).abs() < ORIGIN_JUMP_S => {
+            shown + (origin_s - shown) * ORIGIN_FOLLOW
+        }
+        _ => origin_s,
+    }
+}
+
+fn is_quiet(host_level: impl Fn(f64) -> f32) -> bool {
+    let blocks = (QUIET_S / LEVEL_BLOCK_S) as usize;
+    (0..blocks).all(|n| host_level(n as f64 * LEVEL_BLOCK_S) < QUIET_LEVEL)
+}
+
+fn status(snap: Option<&Snapshot>, quiet: impl FnOnce() -> bool) -> Status {
+    match snap.map(|s| s.state) {
+        None => Status::Idle,
+        Some(EngineState::Priming) => Status::Priming,
+        Some(EngineState::Running) if quiet() => Status::NoSignal,
+        Some(EngineState::Running) => Status::Running,
+        Some(EngineState::Reconnecting) => Status::Reconnecting,
+        Some(EngineState::Failed) => Status::Error,
+        Some(EngineState::Stopped) => Status::Stopped,
+    }
+}
+
+fn alert(state: &EditorUi, snap: Option<&Snapshot>, latency_ms: u32) -> Option<Alert> {
+    let t = t();
+    if let Some(s) = snap {
+        if let Some(fault) = &s.error {
+            let tone = if s.state == EngineState::Reconnecting {
+                draw::AMBER
+            } else {
+                draw::RED
+            };
+            return Some(Alert {
+                tone,
+                text: fault_text(fault, t),
+                action: None,
+                dismiss: false,
+            });
+        }
+    }
+    if let Some((tone, text)) = &state.notice {
+        return Some(Alert {
+            tone: *tone,
+            text: text.clone(),
+            action: None,
+            dismiss: true,
+        });
+    }
+    if state.dropouts.alert_since.is_some() {
+        return Some(Alert {
+            tone: draw::AMBER,
+            text: t.dropout_detected.into(),
+            action: panel::raise_latency(t, latency_ms, MAX_TARGET_MS),
+            dismiss: true,
+        });
+    }
+    let version = state.update.installable()?;
+    (state.dismissed_update.as_deref() != Some(version)).then(|| Alert {
+        tone: draw::ORANGE,
+        text: fill(t.update_available, &[("version", version)]),
+        action: Some((t.install.into(), Action::InstallUpdate)),
+        dismiss: true,
+    })
+}
+
+fn snapshot(engine: &EngineController) -> Option<Snapshot> {
     let m = engine.metrics()?;
     let stats = m.stats();
 
-    Some(UiState {
+    Some(Snapshot {
+        stream: Arc::as_ptr(&m) as usize,
         state: m.state(),
         error: m.last_error(),
         fill_fraction: m.fill_fraction(),
-        target_fraction: m.target_fraction(),
         capacity_frames: m.capacity_frames(),
         target_frames: m.target_frames(),
         min_target_frames: m.min_target_frames(),
@@ -169,7 +406,6 @@ fn snapshot(engine: &EngineController) -> Option<UiState> {
         clamp_events: m.clamp_events(),
         sink_rate_hz: m.sink_rate_hz(),
         period_frames: m.period_frames(),
-        min_period_frames: m.min_period_frames(),
         latency_ms: m.latency_ms(),
         device_starvations: m.device_starvations(),
         reconnects: m.reconnects(),
@@ -177,132 +413,10 @@ fn snapshot(engine: &EngineController) -> Option<UiState> {
     })
 }
 
-fn header(ui: &mut egui::Ui, snap: Option<&UiState>) {
-    ui.horizontal(|ui| {
-        widgets::wordmark(ui);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            widgets::status_indicator(ui, snap.map(|s| s.state));
-            ui.add_space(4.0);
-
-            if widgets::icon_button(
-                ui,
-                egui::include_image!("../../assets/icons/github.svg"),
-                REPO_URL,
-            )
-            .clicked()
-            {
-                spawn::open_url(REPO_URL);
-            }
-            if widgets::icon_button(
-                ui,
-                egui::include_image!("../../assets/icons/tencentqq.svg"),
-                &format!("{} {QQ_GROUP}", t().qq_group),
-            )
-            .clicked()
-            {
-                spawn::open_url(QQ_GROUP_URL);
-            }
-            if widgets::icon_button(
-                ui,
-                egui::include_image!("../../assets/icons/discord.svg"),
-                DISCORD_URL,
-            )
-            .clicked()
-            {
-                spawn::open_url(DISCORD_URL);
-            }
-            if widgets::icon_button(
-                ui,
-                egui::include_image!("../../assets/icons/mail.svg"),
-                AUTHOR_EMAIL,
-            )
-            .clicked()
-            {
-                spawn::open_url(format!("mailto:{AUTHOR_EMAIL}"));
-            }
-        });
-    });
-}
-
-fn device_section(ui: &mut egui::Ui, w: &Wiring, snap: Option<&UiState>) {
-    ui.set_width(ui.available_width());
-
-    {
-        let current_id = w.params.device_id.read().clone();
-        let format_text = w
-            .devices
-            .read()
-            .iter()
-            .find(|d| d.id == current_id)
-            .map(|d| {
-                egui::RichText::new(mix_format_text(&d.mix_format))
-                    .font(egui::FontId::proportional(11.0))
-                    .color(theme::TEXT_FAINT)
-            });
-
-        widgets::section_heading(ui, t().heading_output, format_text);
-        ui.add_space(4.0);
-
-        let current_name = w
-            .devices
-            .read()
-            .iter()
-            .find(|d| d.id == current_id)
-            .map(|d| d.name.clone())
-            .unwrap_or_else(|| {
-                if current_id.is_empty() {
-                    t().no_device.to_string()
-                } else {
-                    t().saved_device_unavailable.to_string()
-                }
-            });
-
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::refresh_button(ui).clicked() {
-                    w.devices.scan_async();
-                }
-
-                let mut chosen: Option<String> = None;
-                widgets::device_picker(ui, &current_name, |ui| {
-                    for device in w.devices.read().iter() {
-                        let label = if device.is_default {
-                            format!("{} · {}", device.name, t().system_default)
-                        } else {
-                            device.name.clone()
-                        };
-                        if widgets::device_option(ui, &label, device.id == current_id).clicked() {
-                            chosen = Some(device.id.clone());
-                            ui.memory_mut(|memory| memory.close_popup());
-                        }
-                    }
-                });
-
-                if let Some(id) = chosen {
-                    if id != current_id {
-                        *w.params.device_id.write() = id.clone();
-                        w.engine.set_device_async(id);
-                    }
-                }
-            });
-        });
-
-        if let Some(fault) = snap.and_then(|s| s.error.as_ref()) {
-            ui.add_space(6.0);
-            let message = fault_text(fault, t());
-            let tooltip_width = ui.available_width();
-            widgets::alert_line(ui, theme::RED, &message).on_hover_ui(|ui| {
-                ui.set_max_width(tooltip_width);
-                ui.add(egui::Label::new(&message).wrap());
-            });
-        }
-    }
-}
-
 fn fault_text(fault: &Fault, t: &Strings) -> String {
-    let base = match fault.kind {
-        FaultKind::DeviceNotFound => t.fault_device_not_found.to_string(),
-        FaultKind::DeviceLost => t.fault_device_lost.to_string(),
+    match fault.kind {
+        FaultKind::DeviceNotFound => t.fault_device_not_found.into(),
+        FaultKind::DeviceLost => t.fault_device_lost.into(),
         FaultKind::ChannelMismatch { device, source } => fill(
             t.fault_channel_mismatch,
             &[
@@ -310,351 +424,13 @@ fn fault_text(fault: &Fault, t: &Strings) -> String {
                 ("source", &source.to_string()),
             ],
         ),
-        FaultKind::UnsupportedFormat => t.fault_unsupported_format.to_string(),
-        FaultKind::ComInit | FaultKind::Enumeration => t.fault_audio_system.to_string(),
-        FaultKind::StreamInit => t.fault_stream_init.to_string(),
-        FaultKind::Stream => t.fault_stream.to_string(),
-        FaultKind::Resample => t.fault_resample.to_string(),
-        FaultKind::Config | FaultKind::Thread => t.fault_engine.to_string(),
-    };
-    if fault.attempt > 0 {
-        fill(
-            t.fault_retry,
-            &[("message", &base), ("attempt", &fault.attempt.to_string())],
-        )
-    } else {
-        base
+        FaultKind::UnsupportedFormat => t.fault_unsupported_format.into(),
+        FaultKind::ComInit | FaultKind::Enumeration => t.fault_audio_system.into(),
+        FaultKind::StreamInit => t.fault_stream_init.into(),
+        FaultKind::Stream => t.fault_stream.into(),
+        FaultKind::Resample => t.fault_resample.into(),
+        FaultKind::Config | FaultKind::Thread => t.fault_engine.into(),
     }
-}
-
-fn status_card(ui: &mut egui::Ui, snap: Option<&UiState>) {
-    theme::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        status_cells(ui, snap);
-        ui.add_space(10.0);
-        let (fill_fraction, target) =
-            snap.map_or((0.0, 0.0), |s| (s.fill_fraction, s.target_fraction));
-        widgets::progress_bar(ui, fill_fraction, target);
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            widgets::heading_text(ui, t().heading_buffer);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let trailing = match snap {
-                    None => "\u{2014}".to_string(),
-                    Some(_) if (fill_fraction - target).abs() <= AT_TARGET_TOLERANCE => {
-                        t().buffer_at_target.to_string()
-                    }
-                    Some(_) => format!("{:.0}%", fill_fraction * 100.0),
-                };
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(trailing)
-                            .font(egui::FontId::monospace(11.0))
-                            .color(theme::TEXT_DIM),
-                    )
-                    .truncate(),
-                );
-            });
-        });
-    });
-}
-
-fn status_cells(ui: &mut egui::Ui, snap: Option<&UiState>) {
-    ui.columns(3, |cols| match snap {
-        Some(s) => {
-            widgets::stat_cell(
-                &mut cols[0],
-                t().heading_latency,
-                &format!("{:.0}", s.latency_ms),
-                MS,
-                theme::TEXT,
-                false,
-            );
-            let (drift, drift_color, settling) = match s.drift_ppm {
-                Some(ppm) => (format!("{ppm:+.2}"), theme::TEXT, false),
-                None => (format!("{:+.1}", s.raw_drift_ppm), theme::TEXT_DIM, true),
-            };
-            widgets::stat_cell(
-                &mut cols[1],
-                t().heading_drift,
-                &drift,
-                PPM,
-                drift_color,
-                settling,
-            );
-            let dropouts = dropout_count(s);
-            let color = if dropouts == 0 {
-                theme::TEXT
-            } else {
-                theme::AMBER
-            };
-            widgets::stat_cell(
-                &mut cols[2],
-                t().heading_dropouts,
-                &dropouts.to_string(),
-                "",
-                color,
-                false,
-            );
-        }
-        None => {
-            for (index, title) in [t().heading_latency, t().heading_drift, t().heading_dropouts]
-                .into_iter()
-                .enumerate()
-            {
-                widgets::stat_cell(
-                    &mut cols[index],
-                    title,
-                    "\u{2014}",
-                    "",
-                    theme::TEXT_FAINT,
-                    false,
-                );
-            }
-        }
-    });
-}
-
-fn dropout_count(s: &UiState) -> u64 {
-    s.underruns + s.overruns + s.device_starvations
-}
-
-fn run_pane(ui: &mut egui::Ui, w: &Wiring, snap: Option<&UiState>) {
-    theme::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        device_section(ui, w, snap);
-        widgets::row_divider(ui);
-        match snap.filter(|s| s.sink_rate_hz > 0.0) {
-            Some(s) => stream_section(ui, s),
-            None => idle_section(ui),
-        }
-    });
-}
-
-fn stream_section(ui: &mut egui::Ui, s: &UiState) {
-    {
-        widgets::kv_row(
-            ui,
-            t().heading_period,
-            &format!("{:.1} {MS}", device_period_ms(Some(s))),
-        );
-        if let Some(ms) = min_period_ms(s) {
-            widgets::kv_row(ui, t().heading_min_period, &format!("{ms:.1} {MS}"));
-        }
-        widgets::kv_row(
-            ui,
-            t().heading_mode,
-            if s.exclusive {
-                t().mode_exclusive
-            } else {
-                t().mode_shared
-            },
-        );
-        for alert in stream_alerts(s).into_iter().take(MAX_ALERTS) {
-            ui.add_space(6.0);
-            widgets::alert_line_compact(ui, theme::AMBER, &alert);
-        }
-    }
-}
-
-fn stream_alerts(s: &UiState) -> Vec<String> {
-    let t = t();
-    let mut alerts = Vec::new();
-    if dropout_count(s) > 0 {
-        alerts.push(fill(
-            t.alert_dropouts,
-            &[
-                ("underruns", &s.underruns.to_string()),
-                ("overruns", &s.overruns.to_string()),
-                ("seconds", &format!("{:.1}", s.dropout_seconds)),
-            ],
-        ));
-    }
-    if s.reconnects > 0 {
-        let seconds = if s.sink_rate_hz > 0.0 {
-            s.frames_discarded as f64 / s.sink_rate_hz
-        } else {
-            0.0
-        };
-        alerts.push(fill(
-            t.alert_reconnects,
-            &[
-                ("count", &s.reconnects.to_string()),
-                ("frames", &s.frames_discarded.to_string()),
-                ("seconds", &format!("{seconds:.1}")),
-            ],
-        ));
-    }
-    if s.clamp_events > 0 {
-        alerts.push(fill(
-            t.alert_clamps,
-            &[("count", &s.clamp_events.to_string())],
-        ));
-    }
-    alerts
-}
-
-fn tune_pane(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, snap: Option<&UiState>) {
-    theme::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        target_row(ui, state, w);
-        widgets::row_divider(ui);
-        queue_row(ui, state, w, snap);
-        widgets::row_divider(ui);
-        exclusive_row(ui, w);
-    });
-    ui.add_space(8.0);
-    if widgets::outline_button(ui, t().restore_defaults).clicked() {
-        restore_defaults(state, w);
-    }
-}
-
-fn restore_defaults(state: &mut EditorUi, w: &Wiring) {
-    *w.params.queue_periods.write() = w.engine.request_queue_periods(DEFAULT_QUEUE_PERIODS);
-    let applied = w.engine.request_target_ms(DEFAULT_TARGET_MS);
-    *w.params.target_ms.write() = applied;
-    w.engine.request_exclusive(false);
-    *w.params.exclusive.write() = false;
-    state.target_drag = None;
-    state.queue_drag = None;
-    if applied != DEFAULT_TARGET_MS {
-        let text = fill(t().target_floor_hit, &[("ms", &applied.to_string())]);
-        note(state, text, theme::AMBER);
-    }
-}
-
-fn about_pane(
-    ui: &mut egui::Ui,
-    state: &mut EditorUi,
-    bundle: Option<&PathBuf>,
-    snap: Option<&UiState>,
-    w: &Wiring,
-) {
-    feedback::poll(state);
-    theme::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        update::row(ui, state, bundle);
-        widgets::row_divider(ui);
-        language_row(ui);
-        widgets::row_divider(ui);
-        telemetry_row(ui, state);
-    });
-    ui.add_space(8.0);
-    let line = device_line(w);
-    feedback::row(ui, state, bundle.map(|p| p.as_path()), snap, &line);
-}
-
-fn language_row(ui: &mut egui::Ui) {
-    widgets::settings_row(ui, t().language, |ui| {
-        if let Some(pref) = widgets::language_menu(ui) {
-            deviceout_i18n::set_preference(pref);
-            theme::install_fonts(ui.ctx(), deviceout_i18n::current().script());
-        }
-    });
-}
-
-fn telemetry_row(ui: &mut egui::Ui, state: &mut EditorUi) {
-    let mut on = state.telemetry_opt_in;
-    let mut changed = false;
-    widgets::settings_row(ui, t().usage_stats, |ui| {
-        changed = widgets::switch(ui, &mut on).changed();
-    });
-    if changed {
-        state.telemetry_opt_in = on;
-        deviceout_update::telemetry::set_enabled(on);
-    }
-}
-
-fn device_line(w: &Wiring) -> String {
-    let id = w.params.device_id.read().clone();
-    w.devices
-        .read()
-        .iter()
-        .find(|d| d.id == id)
-        .map(|d| format!("{} | {}", d.name, d.mix_format))
-        .unwrap_or_else(|| if id.is_empty() { "none".into() } else { id })
-}
-
-fn note(state: &mut EditorUi, text: String, color: egui::Color32) {
-    state.note = Some((Instant::now(), text, color));
-}
-
-fn target_row(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring) {
-    let floor = w.engine.target_floor_ms();
-    let committed = w.engine.target_ms();
-    if committed < floor {
-        let raised = w.engine.request_target_ms(committed);
-        *w.params.target_ms.write() = raised;
-        let text = fill(t().target_floor_hit, &[("ms", &raised.to_string())]);
-        note(state, text, theme::AMBER);
-    }
-
-    let mut picked = None;
-    widgets::settings_row(ui, t().heading_target_latency, |ui| {
-        picked = widgets::number_combo(
-            ui,
-            "target_ms",
-            widgets::NumberCombo {
-                width: COMBO_WIDTH,
-                value: w.engine.target_ms(),
-                floor,
-                ceiling: MAX_TARGET_MS,
-                steps: TARGET_MS_STEPS,
-                unit: MS,
-                blocked: t().step_unavailable,
-                scrub: true,
-            },
-            &mut state.target_drag,
-        );
-    });
-    if let Some(wanted) = picked {
-        let applied = w.engine.request_target_ms(wanted);
-        *w.params.target_ms.write() = applied;
-        if applied != wanted {
-            let text = fill(t().target_floor_hit, &[("ms", &applied.to_string())]);
-            note(state, text, theme::AMBER);
-        }
-    }
-}
-
-fn queue_row(ui: &mut egui::Ui, state: &mut EditorUi, w: &Wiring, snap: Option<&UiState>) {
-    let period_ms = device_period_ms(snap);
-    let steps: Vec<u32> = QUEUE_PERIOD_STEPS
-        .iter()
-        .map(|&n| queue_ms(n, period_ms))
-        .collect();
-
-    let mut picked = None;
-    widgets::settings_row(ui, t().heading_device_buffer, |ui| {
-        picked = widgets::number_combo(
-            ui,
-            "queue_ms",
-            widgets::NumberCombo {
-                width: COMBO_WIDTH,
-                value: queue_ms(w.engine.queue_periods(), period_ms),
-                floor: 0,
-                ceiling: u32::MAX,
-                steps: &steps,
-                unit: MS,
-                blocked: t().step_unavailable,
-                scrub: false,
-            },
-            &mut state.queue_drag,
-        );
-    });
-    if let Some(ms) = picked {
-        let periods = (f64::from(ms) / period_ms).round() as u32;
-        *w.params.queue_periods.write() = w.engine.request_queue_periods(periods);
-    }
-}
-
-fn poll_refusal(state: &mut EditorUi, w: &Wiring) {
-    let Some(refusal) = w.engine.take_exclusive_refusal() else {
-        return;
-    };
-    w.engine.clear_exclusive();
-    *w.params.exclusive.write() = false;
-    note(state, refusal_text(refusal.kind, t()).into(), theme::AMBER);
 }
 
 fn refusal_text(kind: RefusalKind, t: &Strings) -> &'static str {
@@ -666,33 +442,27 @@ fn refusal_text(kind: RefusalKind, t: &Strings) -> &'static str {
     }
 }
 
-fn exclusive_row(ui: &mut egui::Ui, w: &Wiring) {
-    let mut on = w.engine.exclusive();
-    let mut changed = false;
-    widgets::settings_row(ui, t().heading_exclusive, |ui| {
-        changed = widgets::switch(ui, &mut on).changed();
-    });
-    if changed {
-        w.engine.request_exclusive(on);
-        *w.params.exclusive.write() = on;
+/// Windows 设备名为 端口 (声卡)
+fn split_name(full: &str) -> (&str, &str) {
+    full.strip_suffix(')')
+        .and_then(|rest| rest.split_once(" ("))
+        .unwrap_or((full, ""))
+}
+
+fn device_row(device: &DeviceInfo) -> DeviceRow {
+    let (name, maker) = split_name(&device.name);
+    DeviceRow {
+        id: device.id.clone(),
+        name: name.into(),
+        maker: maker.into(),
+        is_default: device.is_default,
     }
 }
 
-fn min_period_ms(s: &UiState) -> Option<f64> {
-    if s.min_period_frames == 0 || s.sink_rate_hz <= 0.0 {
-        return None;
-    }
-    Some(s.min_period_frames as f64 * 1.0e3 / s.sink_rate_hz)
-}
-
-fn device_period_ms(snap: Option<&UiState>) -> f64 {
+fn device_period_ms(snap: Option<&Snapshot>) -> f64 {
     snap.map(|s| s.period_frames as f64 * 1.0e3 / s.sink_rate_hz)
         .filter(|ms| ms.is_finite() && *ms > 0.0)
         .unwrap_or(ASSUMED_PERIOD_MS)
-}
-
-fn queue_ms(periods: u32, period_ms: f64) -> u32 {
-    (f64::from(periods) * period_ms).round().max(1.0) as u32
 }
 
 fn mix_format_text(fmt: &StreamFormat) -> String {
@@ -710,16 +480,4 @@ fn mix_format_text(fmt: &StreamFormat) -> String {
             ("sample", sample),
         ],
     )
-}
-
-fn idle_section(ui: &mut egui::Ui) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(12.0);
-        ui.label(
-            egui::RichText::new(t().engine_idle)
-                .size(13.0)
-                .color(theme::TEXT_DIM),
-        );
-        ui.add_space(12.0);
-    });
 }

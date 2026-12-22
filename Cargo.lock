@@ -658,6 +658,7 @@ dependencies = [
  "deviceout-update",
  "egui-baseview",
  "egui_extras",
+ "egui_glow",
  "nih_plug",
  "nih_plug_egui",
  "open",

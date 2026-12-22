@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::{Mutex, RwLock};
 
-use deviceout_core::{ring, RingProducer};
+use deviceout_core::{ring, LevelHistory, RingProducer};
 use deviceout_engine::{
     min_total_ms, ring_capacity_for, EngineConfig, EngineHandle, EngineMetrics, SourceBus,
 };
@@ -11,7 +11,6 @@ use deviceout_sink::ExclusiveRefusal;
 
 pub(crate) const DEFAULT_TARGET_MS: u32 = 80;
 pub(crate) const MAX_TARGET_MS: u32 = 1_000;
-pub(crate) const TARGET_MS_STEPS: &[u32] = &[10, 20, 30, 40, 50, 60, 80, 120, 200];
 pub(crate) const QUEUE_PERIOD_STEPS: &[u32] = &[1, 2, 3, 4];
 pub(crate) const DEFAULT_QUEUE_PERIODS: u32 = 4;
 
@@ -66,6 +65,7 @@ struct Device {
     start: Start,
     wiring: Mutex<Wiring>,
     metrics: RwLock<Option<Arc<EngineMetrics>>>,
+    levels: Arc<LevelHistory>,
     target_ms: AtomicU32,
     floor_ms: AtomicU32,
     queue_periods: AtomicU32,
@@ -92,6 +92,7 @@ fn adopt(device_id: &str, start: Start) -> Arc<Device> {
             members: Vec::new(),
         }),
         metrics: RwLock::new(None),
+        levels: Arc::default(),
         target_ms: AtomicU32::new(DEFAULT_TARGET_MS),
         floor_ms: AtomicU32::new(DEFAULT_TARGET_MS),
         queue_periods: AtomicU32::new(DEFAULT_QUEUE_PERIODS),
@@ -188,6 +189,7 @@ impl Device {
         wiring.config.target_ms = f64::from(self.target_ms.load(Ordering::Relaxed));
         wiring.config.device_queue_periods = self.queue_periods.load(Ordering::Relaxed);
         wiring.config.exclusive = self.exclusive.load(Ordering::Relaxed);
+        wiring.config.levels = Arc::clone(&self.levels);
 
         for member in wiring.members.clone() {
             self.wire(wiring, &member);
@@ -243,6 +245,10 @@ impl EngineController {
         let device = self.device.read().clone()?;
         let metrics = device.metrics.read().clone();
         metrics
+    }
+
+    pub(crate) fn device_levels(&self) -> Option<Arc<LevelHistory>> {
+        self.device.read().as_ref().map(|d| Arc::clone(&d.levels))
     }
 
     pub(crate) fn take_exclusive_refusal(&self) -> Option<ExclusiveRefusal> {
@@ -560,7 +566,6 @@ mod tests {
         let floor = min_target_ms(512, 48_000.0, DEFAULT_QUEUE_PERIODS);
         assert_eq!(floor, 64);
         assert_eq!(clamp_target_ms(DEFAULT_TARGET_MS, floor), DEFAULT_TARGET_MS);
-        assert!(TARGET_MS_STEPS.contains(&DEFAULT_TARGET_MS));
         assert!(QUEUE_PERIOD_STEPS.contains(&DEFAULT_QUEUE_PERIODS));
     }
 }

@@ -22,6 +22,7 @@ nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = [
 ] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 egui-baseview = { git = "https://github.com/BillyDM/egui-baseview.git", rev = "ec70c3fe6b2f070dcacbc22924431edbe24bd1c0", features = ["windows_keyboard_workaround"] }
+egui_glow = { version = "0.31.1", default-features = false }
 egui_extras = { version = "0.31.1", features = ["svg"] }
 open = { version = "5", features = ["shellexecute-on-windows"] }
 parking_lot = "0.12"
@@ -29,11 +30,11 @@ parking_lot = "0.12"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_OpenGL",
     "Win32_System_Com",
-    "Win32_System_LibraryLoader",
-    "Win32_UI_Controls",
-    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Ime",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
