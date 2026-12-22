@@ -1,0 +1,103 @@
+name: Release
+run-name: ${{ inputs.sha256 && 'Publish the release' || 'Draft the release' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: 留空则打包并建草稿 填入已扫描安装包的 SHA256 则正式发布
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/master' && inputs.sha256 == ''
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Version
+        run: echo "VERSION=$(cargo pkgid --locked -p xtask | sed 's/.*[#@]//')" >> "$GITHUB_ENV"
+      - name: Stop if the release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::error::v$VERSION 已有 Release 或草稿"
+            exit 1
+          fi
+      - run: cargo xtask package
+      - name: Installer smoke test
+        shell: pwsh
+        run: ./packaging/smoke-test.ps1 -Setup "packaging/out/DeviceOut-Setup-$env:VERSION.exe" -Zip "packaging/out/DeviceOut-$env:VERSION-vst3.zip" -Version $env:VERSION
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packaging/out
+          previous=$(gh release view --json tagName --jq .tagName)
+          {
+            printf '### SHA256\n\n| File | SHA256 |\n|---|---|\n'
+            awk '{ printf "| %s | `%s` |\n", $2, $1 }' SHA256SUMS.txt
+            printf '\nVerify on Windows (PowerShell):\n`Get-FileHash .\\DeviceOut-Setup-%s.exe -Algorithm SHA256`\n' "$VERSION"
+            printf '\n**Full Changelog**: %s/%s/compare/%s...v%s\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$previous" "$VERSION"
+          } > notes.md
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "DeviceOut $VERSION" --notes-file notes.md \
+            "DeviceOut-Setup-$VERSION.exe" "DeviceOut-$VERSION-vst3.zip" SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: github.ref == 'refs/heads/master' && inputs.sha256 != ''
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Version
+        run: echo "VERSION=$(cargo pkgid --locked -p xtask | sed 's/.*[#@]//')" >> "$GITHUB_ENV"
+      # 密钥只交给已编好的程序
+      - run: cargo build --locked --release -p xtask
+      - name: Download the drafted files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v$VERSION" --dir packaging/out
+      - name: Match the scanned installer
+        env:
+          SCANNED: ${{ inputs.sha256 }}
+        run: grep -Fqx "${SCANNED,,}  DeviceOut-Setup-$VERSION.exe" packaging/out/SHA256SUMS.txt
+      - name: Sign the update feed
+        env:
+          DEVICEOUT_SIGN_KEY: ${{ secrets.DEVICEOUT_SIGN_KEY }}
+        run: cargo xtask sign
+      - name: Check before publishing
+        env:
+          AZURA_REPO_USERNAME: ${{ secrets.AZURA_REPO_USERNAME }}
+          AZURA_REPO_PASSWORD: ${{ secrets.AZURA_REPO_PASSWORD }}
+        run: cargo xtask upload --check
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v$VERSION" --draft=false --latest
+      - name: Update the feed
+        env:
+          AZURA_REPO_USERNAME: ${{ secrets.AZURA_REPO_USERNAME }}
+          AZURA_REPO_PASSWORD: ${{ secrets.AZURA_REPO_PASSWORD }}
+        run: cargo xtask upload
