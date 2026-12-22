@@ -51,7 +51,8 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-Item packaging\out\DeviceOut-Setup-*.exe
-          ./packaging/smoke-test.ps1 -Setup $setup.FullName -Version ($setup.BaseName -replace '^DeviceOut-Setup-')
+          $zip = Get-Item packaging\out\DeviceOut-*-vst3.zip
+          ./packaging/smoke-test.ps1 -Setup $setup.FullName -Zip $zip.FullName -Version ($setup.BaseName -replace '^DeviceOut-Setup-')
       - uses: actions/upload-artifact@v7
         with:
           name: DeviceOut

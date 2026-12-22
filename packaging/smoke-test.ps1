@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory)] [string] $Setup,
+    [Parameter(Mandatory)] [string] $Zip,
     [Parameter(Mandatory)] [string] $Version
 )
 
@@ -71,6 +72,13 @@ if ((Test-Path $bundle) -or (Test-Path $updater)) {
     throw 'DeviceOut is already installed here. Uninstall it before running this script.'
 }
 
+Write-Host 'Standalone vst3'
+$unzipped = "$env:TEMP\smoke-vst3"
+Expand-Archive $Zip $unzipped -Force
+Assert ((Get-Version "$unzipped\DeviceOut.vst3\Contents\x86_64-win\DeviceOut.vst3") -eq $Version) 'the zip holds the whole plugin folder'
+Assert (@(Get-ChildItem $unzipped).Count -eq 1) 'the zip holds nothing else'
+Assert (-not (Get-ChildItem $unzipped -Recurse -Filter '*updater*')) 'the zip has no updater'
+
 Write-Host 'Fresh install'
 Assert ((Invoke-Setup $Setup $quiet) -eq 0) 'the installer exits with 0'
 Assert ((Get-Version $dll) -eq $Version) 'the plugin has the new version'
@@ -129,5 +137,5 @@ Assert (-not (Test-Path $pending)) 'the next start clears the finished update'
 Assert (-not (Get-Content "$data\state.json" -Raw | ConvertFrom-Json).last_install_error) 'the next start clears the old install error'
 
 Start-Process "$data\uninstall\unins000.exe" -ArgumentList $quiet -Wait
-Remove-Item $oldSetup, $newUpdater, $log
+Remove-Item $oldSetup, $newUpdater, $log, $unzipped -Recurse
 Write-Host 'All installer checks passed'
