@@ -174,6 +174,24 @@ fn a_fault_outranks_a_notice_and_a_notice_outranks_a_dropout() {
 }
 
 #[test]
+fn a_lost_device_stays_amber_until_it_plays_again() {
+    let (state, engine) = (EditorUi::default(), EngineController::default());
+    for (engine_state, tone) in [
+        (EngineState::Running, draw::AMBER),
+        (EngineState::Reconnecting, draw::AMBER),
+        (EngineState::Priming, draw::AMBER),
+        (EngineState::Failed, draw::RED),
+    ] {
+        let snap = Snapshot {
+            state: engine_state,
+            ..failed(FaultKind::DeviceLost, "")
+        };
+        let shown = alert(&state, Some(&snap), &engine).unwrap();
+        assert_eq!(shown.tone, tone, "{engine_state:?}");
+    }
+}
+
+#[test]
 fn two_quiet_seconds_mean_no_signal() {
     assert!(is_quiet(|_| 0.0));
     assert!(!is_quiet(|ago_s| if ago_s > 1.9 { 0.02 } else { 0.0 }));

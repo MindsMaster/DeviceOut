@@ -380,10 +380,10 @@ fn alert(state: &EditorUi, snap: Option<&Snapshot>, engine: &EngineController) -
     let t = t();
     if let Some(s) = snap {
         if let Some(fault) = &s.error {
-            let tone = if s.state == EngineState::Reconnecting {
-                draw::AMBER
-            } else {
+            let tone = if s.state == EngineState::Failed {
                 draw::RED
+            } else {
+                draw::AMBER
             };
             return Some(Alert {
                 tone,
