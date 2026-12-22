@@ -15,7 +15,8 @@ pub(crate) struct Heartbeat {
 impl Heartbeat {
     pub(crate) fn start(version: &'static str) -> Self {
         Self::spawn(TICK, move || {
-            deviceout_update::telemetry::spawn_ping(version)
+            deviceout_update::telemetry::spawn_ping(version);
+            deviceout_update::outbox::send_due();
         })
     }
 

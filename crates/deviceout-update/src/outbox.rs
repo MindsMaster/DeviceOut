@@ -2,12 +2,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic_write, now_ms, paths};
+use crate::{atomic_write, now_ms, paths, spawn_updater, Task};
 
 pub const OUTBOX_CAP: usize = 8;
 pub const SENT_CAP: usize = 20;
 pub const FAILED_CAP: usize = 20;
 pub const MAX_ATTEMPTS: u32 = 12;
+pub const MAX_BACKOFF_STEP: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,6 +40,28 @@ pub struct OutboxItem {
     pub ticket: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+}
+
+impl OutboxItem {
+    pub fn is_due(&self, now_ms: u64) -> bool {
+        self.last_attempt_ms
+            .is_none_or(|last| now_ms.saturating_sub(last) >= backoff_ms(self.attempts))
+    }
+}
+
+fn backoff_ms(attempts: u32) -> u64 {
+    60_000 << attempts.min(MAX_BACKOFF_STEP)
+}
+
+pub fn send_due() {
+    let now = now_ms();
+    let due = list_json(&paths::outbox_dir())
+        .iter()
+        .filter_map(|path| load_item(path))
+        .any(|item| item.is_due(now));
+    if due {
+        let _ = spawn_updater(&Task::SendOutbox);
+    }
 }
 
 pub fn ensure_feedback_id() -> std::io::Result<String> {
@@ -162,4 +185,42 @@ pub(crate) fn random_id() -> String {
     }
     let bytes = h.finalize();
     crate::to_hex(&bytes[..16])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tried(attempts: u32, last_attempt_ms: Option<u64>) -> OutboxItem {
+        OutboxItem {
+            id: "1".into(),
+            created_ms: 0,
+            feedback_id: "a".into(),
+            kind: FeedbackKind::Bug,
+            message: "m".into(),
+            contact: None,
+            diag: None,
+            version: String::new(),
+            attempts,
+            last_attempt_ms,
+            ticket: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn backoff_caps_at_64_minutes() {
+        assert_eq!(backoff_ms(0), 60_000);
+        assert_eq!(backoff_ms(3), 8 * 60_000);
+        assert_eq!(backoff_ms(6), 64 * 60_000);
+        assert_eq!(backoff_ms(40), 64 * 60_000);
+    }
+
+    #[test]
+    fn feedback_is_due_at_first_and_again_after_the_backoff() {
+        assert!(tried(0, None).is_due(0));
+        let item = tried(1, Some(1_000));
+        assert!(!item.is_due(1_000 + 119_999));
+        assert!(item.is_due(1_000 + 120_000));
+    }
 }

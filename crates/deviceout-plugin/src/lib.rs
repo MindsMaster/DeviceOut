@@ -226,8 +226,5 @@ fn kick_updater() {
         if let Some(bundle) = deviceout_update::loaded_bundle_path() {
             let _ = deviceout_update::spawn_updater(&Task::Check { bundle, now: false });
         }
-        if !deviceout_update::list_json(&deviceout_update::outbox_dir()).is_empty() {
-            let _ = deviceout_update::spawn_updater(&Task::SendOutbox);
-        }
     });
 }

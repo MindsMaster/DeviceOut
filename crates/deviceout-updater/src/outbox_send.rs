@@ -17,12 +17,8 @@ pub fn send_all() -> Result<()> {
         let Some(mut item) = outbox::load_item(&path) else {
             continue;
         };
-        if let Some(last) = item.last_attempt_ms {
-            let wait = backoff_ms(item.attempts);
-            let now = now_ms();
-            if now.saturating_sub(last) < wait {
-                continue;
-            }
+        if !item.is_due(now_ms()) {
+            continue;
         }
         item.attempts = item.attempts.saturating_add(1);
         item.last_attempt_ms = Some(now_ms());
@@ -48,6 +44,13 @@ pub fn send_all() -> Result<()> {
                     item.error.as_deref().unwrap_or("-")
                 ));
             }
+            Err(SendErr::Offline(msg)) => {
+                // 断网不计入放弃次数
+                item.attempts = item.attempts.min(outbox::MAX_BACKOFF_STEP);
+                item.error = Some(msg);
+                let _ = outbox::save_item(&paths::outbox_dir(), &item);
+                logutil::log(&format!("offline {}", item.id));
+            }
             Err(SendErr::Retry(msg)) => {
                 item.error = Some(msg);
                 if item.attempts >= MAX_ATTEMPTS {
@@ -67,6 +70,7 @@ pub fn send_all() -> Result<()> {
 enum SendErr {
     Permanent(String),
     Retry(String),
+    Offline(String),
 }
 
 #[derive(Deserialize)]
@@ -98,7 +102,7 @@ fn post_item(item: &deviceout_update::OutboxItem) -> Result<String, SendErr> {
         .header("Content-Type", "application/json")
         .header("X-DeviceOut-Token", paths::BUILTIN_FEEDBACK_TOKEN)
         .send(&encoded)
-        .map_err(|e| SendErr::Retry(e.to_string()))?;
+        .map_err(|e| SendErr::Offline(e.to_string()))?;
     let code = resp.status().as_u16();
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     if (200..300).contains(&code) {
@@ -137,11 +141,6 @@ fn short_http_error(code: u16, body: &str) -> String {
     }
 }
 
-fn backoff_ms(attempts: u32) -> u64 {
-    let mins = 1u64 << attempts.min(6);
-    mins.saturating_mul(60_000)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,13 +163,5 @@ mod tests {
         for code in [400, 401, 403, 413, 422] {
             assert!(!is_transient(code), "{code}");
         }
-    }
-
-    #[test]
-    fn backoff_caps_at_64_minutes() {
-        assert_eq!(backoff_ms(0), 60_000);
-        assert_eq!(backoff_ms(3), 8 * 60_000);
-        assert_eq!(backoff_ms(6), 64 * 60_000);
-        assert_eq!(backoff_ms(40), 64 * 60_000);
     }
 }
