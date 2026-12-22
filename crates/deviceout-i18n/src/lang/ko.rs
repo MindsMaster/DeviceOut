@@ -95,7 +95,6 @@ pub static STRINGS: Strings = Strings {
     prompt_cancel: "취소",
 
     updater_title: "DeviceOut 업데이트",
-    updater_updated: "DeviceOut이 {version}으로 업데이트되었습니다.\n\n새 버전을 불러오려면 호스트를 다시 여세요.",
     updater_close_host: "DeviceOut {version}을 다운로드했습니다.\n\n플러그인을 사용 중인 프로그램(Studio One, REAPER 등)을 종료한 뒤 '다시 시도'를 누르세요.\n프로그램을 종료해도 이 창은 닫히지 않습니다.",
     updater_failed: "설치가 완료되지 않았습니다.\n\n플러그인을 사용 중인 프로그램을 종료한 뒤 플러그인 화면에서 설치 프로그램을 다시 열 수 있습니다.\n\n{error}",
 };

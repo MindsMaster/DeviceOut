@@ -9,7 +9,7 @@ const SEND_OUTBOX: &str = "--send-outbox";
 const PING: &str = "--ping";
 const PLUGIN_VERSION: &str = "--plugin-version";
 
-/// 参数拼写须兼容已发布的插件和更新器 两者可能不同版本
+/// 参数拼写须与已发布版本一致
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
     Check { bundle: PathBuf, now: bool },

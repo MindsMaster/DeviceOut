@@ -95,7 +95,6 @@ pub static STRINGS: Strings = Strings {
     prompt_cancel: "Annuler",
 
     updater_title: "Mise à jour DeviceOut",
-    updater_updated: "DeviceOut a été mis à jour vers {version}.\n\nRouvrez l'hôte pour charger la nouvelle version.",
     updater_close_host: "DeviceOut {version} a été téléchargé.\n\nFermez les programmes qui utilisent le plugin (Studio One, REAPER, …), puis cliquez sur Réessayer.\nCette fenêtre restera ouverte.",
     updater_failed: "L'installation n'a pas abouti.\n\nFermez les programmes qui utilisent le plugin, puis relancez l'installateur depuis la fenêtre du plugin.\n\n{error}",
 };

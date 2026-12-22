@@ -95,7 +95,6 @@ pub static STRINGS: Strings = Strings {
     prompt_cancel: "取消",
 
     updater_title: "DeviceOut 更新",
-    updater_updated: "DeviceOut 已更新至 {version}。\n\n請重新開啟宿主以載入新版本。",
     updater_close_host: "DeviceOut {version} 已下載。\n\n請先關閉使用此外掛的程式（Studio One、REAPER 等），然後點擊「重試」。\n關閉程式不會關閉此視窗。",
     updater_failed: "安裝未完成。\n\n關閉使用此外掛的程式後，可在外掛介面再次開啟安裝程式。\n\n{error}",
 };

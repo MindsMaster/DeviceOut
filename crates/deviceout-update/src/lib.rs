@@ -27,7 +27,9 @@ pub use paths::{
     ui_json_path, update_log_path, updater_exe, BUILTIN_FEEDBACK_TOKEN, BUILTIN_FEEDBACK_URL,
     BUILTIN_FEED_URL, BUNDLE_NAME, SETUP_PREFIX,
 };
-pub use pending::{pending_ready, read_manifest, write_manifest, PendingManifest};
+pub use pending::{
+    clear_pending, pending_installed, pending_ready, read_manifest, write_manifest, PendingManifest,
+};
 pub use sign::{sign, verify, PUBLIC_KEYS};
 pub use spawn::spawn_updater;
 pub use state::{load_state, save_state, State};

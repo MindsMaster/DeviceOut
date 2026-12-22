@@ -95,7 +95,6 @@ pub static STRINGS: Strings = Strings {
     prompt_cancel: "Отмена",
 
     updater_title: "Обновление DeviceOut",
-    updater_updated: "DeviceOut обновлён до {version}.\n\nОткройте хост заново, чтобы загрузить новую версию.",
     updater_close_host: "DeviceOut {version} загружен.\n\nЗакройте программы, использующие плагин (Studio One, REAPER и т. д.), затем нажмите «Повторить».\nЭто окно при этом не закроется.",
     updater_failed: "Установка не завершена.\n\nЗакройте программы, использующие плагин, и снова откройте установщик из окна плагина.\n\n{error}",
 };

@@ -94,7 +94,6 @@ pub struct Strings {
     pub prompt_cancel: &'static str,
 
     pub updater_title: &'static str,
-    pub updater_updated: &'static str,
     pub updater_close_host: &'static str,
     pub updater_failed: &'static str,
 }

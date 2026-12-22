@@ -95,7 +95,6 @@ pub static STRINGS: Strings = Strings {
     prompt_cancel: "ยกเลิก",
 
     updater_title: "อัปเดต DeviceOut",
-    updater_updated: "DeviceOut อัปเดตเป็น {version} แล้ว\n\nเปิดโฮสต์ใหม่เพื่อโหลดเวอร์ชันใหม่",
     updater_close_host: "ดาวน์โหลด DeviceOut {version} แล้ว\n\nปิดโปรแกรมที่ใช้ปลั๊กอิน (Studio One, REAPER ฯลฯ) แล้วกด \"ลองใหม่\"\nหน้าต่างนี้จะไม่ถูกปิดไปด้วย",
     updater_failed: "การติดตั้งยังไม่เสร็จสิ้น\n\nปิดโปรแกรมที่ใช้ปลั๊กอิน แล้วเปิดตัวติดตั้งอีกครั้งจากหน้าต่างปลั๊กอิน\n\n{error}",
 };

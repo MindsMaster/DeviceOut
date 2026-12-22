@@ -95,7 +95,6 @@ pub static STRINGS: Strings = Strings {
     prompt_cancel: "Cancel",
 
     updater_title: "DeviceOut update",
-    updater_updated: "DeviceOut has been updated to {version}.\n\nReopen the host to load the new version.",
     updater_close_host: "DeviceOut {version} has been downloaded.\n\nClose the programs using the plugin (Studio One, REAPER, …), then click Retry.\nClosing them will not close this window.",
     updater_failed: "The installation did not finish.\n\nClose the programs using the plugin, then open the installer again from the plugin window.\n\n{error}",
 };

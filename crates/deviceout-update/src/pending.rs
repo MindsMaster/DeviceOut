@@ -1,10 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic_write, paths, sha256_file};
+use crate::{atomic_write, cmp_latest, file_version_string, paths, sha256_file, Cmp};
 
 struct ReadyCache {
     setup_len: u64,
@@ -33,6 +33,24 @@ pub fn read_manifest() -> Option<PendingManifest> {
         bytes = bytes[3..].to_vec();
     }
     serde_json::from_slice(&bytes).ok()
+}
+
+pub fn pending_installed(manifest: &PendingManifest) -> bool {
+    let dll = paths::bundle_dll(Path::new(&manifest.bundle_path));
+    file_version_string(&dll)
+        .is_some_and(|installed| already_installed(&manifest.version, &installed))
+}
+
+fn already_installed(pending: &str, installed: &str) -> bool {
+    cmp_latest(pending, installed) == Cmp::EqualOrOlder
+}
+
+pub fn clear_pending() -> std::io::Result<()> {
+    // 安装包可能仍在运行 须先删它
+    match std::fs::remove_file(paths::pending_setup_path()) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => std::fs::remove_dir_all(paths::pending_dir()),
+    }
 }
 
 pub fn pending_ready() -> Option<PendingManifest> {
@@ -84,4 +102,27 @@ fn verify_pending() -> Option<PendingManifest> {
     }
     let _ = PathBuf::from(&manifest.bundle_path);
     Some(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_pending_version_or_a_later_one_counts_as_installed() {
+        assert!(already_installed("1.2.1", "1.2.1"));
+        assert!(already_installed("1.2.1", "1.3.0"));
+        assert!(!already_installed("1.2.1", "1.2.0"));
+        assert!(!already_installed("1.2.1", "unknown"));
+    }
+
+    #[test]
+    fn an_unreadable_bundle_keeps_the_pending_installer() {
+        let manifest = PendingManifest {
+            version: "1.2.1".into(),
+            sha256: "a".repeat(64),
+            bundle_path: "missing/DeviceOut.vst3".into(),
+        };
+        assert!(!pending_installed(&manifest));
+    }
 }
