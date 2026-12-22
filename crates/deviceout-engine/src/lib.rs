@@ -1,6 +1,8 @@
 pub mod error;
 pub mod metrics;
 pub mod mixer;
+#[cfg(test)]
+mod rehearsal;
 mod trace;
 pub mod worker;
 

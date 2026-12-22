@@ -430,7 +430,7 @@ fn run<O: OpenSink>(
     metrics.set_state(EngineState::Stopped);
 }
 
-struct Worker<S: AudioSink> {
+pub(crate) struct Worker<S: AudioSink> {
     sink: S,
     ctrl: DriftController,
     resampler: DriftResampler,
@@ -440,7 +440,6 @@ struct Worker<S: AudioSink> {
     period_frames: usize,
     channels: usize,
     dt_s: f64,
-    warmup_periods: usize,
     prime_timeout_s: f64,
     target_frames: f64,
     settle: SettleWatch,
@@ -448,7 +447,11 @@ struct Worker<S: AudioSink> {
 }
 
 impl<S: AudioSink> Worker<S> {
-    fn new(sink: S, config: &EngineConfig, metrics: &EngineMetrics) -> Result<Self, EngineError> {
+    pub(crate) fn new(
+        sink: S,
+        config: &EngineConfig,
+        metrics: &EngineMetrics,
+    ) -> Result<Self, EngineError> {
         let format = sink.format();
         let channels = format.channels as usize;
         if channels != config.channels {
@@ -529,7 +532,6 @@ impl<S: AudioSink> Worker<S> {
             period_frames,
             channels,
             dt_s: period_frames as f64 / sink_rate,
-            warmup_periods: 4,
             prime_timeout_s: config.prime_timeout_s,
             target_frames,
             settle: SettleWatch::new(settle_wait(config), config.initial_drift_ppm),
@@ -537,51 +539,18 @@ impl<S: AudioSink> Worker<S> {
         })
     }
 
-    fn prime(&self, mixer: &mut Mixer, metrics: &EngineMetrics, stop: &AtomicBool) {
-        metrics.set_state(EngineState::Priming);
-        let deadline = Instant::now() + Duration::from_secs_f64(self.prime_timeout_s);
-
-        let mut step = 0usize;
-        let mut last = 0usize;
-
-        loop {
-            mixer.sync();
-            let fill = mixer.fill();
-            step = step.max(fill.saturating_sub(last));
-            last = fill;
-
-            if fill as f64 >= self.target_frames + step as f64 / 2.0 {
-                break;
-            }
-            if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
-                break;
-            }
-
-            metrics.publish(fill, fill as f64, 0.0, self.resampler.ratio(), 0, 0.0);
-            thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    fn run(
+    pub(crate) fn run(
         &mut self,
         mixer: &mut Mixer,
         metrics: &EngineMetrics,
         stop: &AtomicBool,
     ) -> Result<(), EngineError> {
-        self.prime(mixer, metrics, stop);
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        let discarded = mixer.trim(self.target_frames as usize);
-        if discarded > 0 {
-            metrics.record_discard(discarded);
-        }
-
+        metrics.set_state(EngineState::Priming);
         self.sink.prefill_silence()?;
         self.sink.start()?;
-        metrics.set_running();
 
         let mut period = 0usize;
+        let mut waited_s = 0.0;
         while !stop.load(Ordering::Relaxed) {
             let need = self.resampler.input_frames_next();
             let samples = need * self.channels;
@@ -602,11 +571,22 @@ impl<S: AudioSink> Worker<S> {
 
             let report = self.sink.write(&self.out_buf)?;
 
+            if period == 0 {
+                waited_s += self.dt_s;
+                if mix.live == 0 && waited_s < self.prime_timeout_s {
+                    continue;
+                }
+                metrics.set_running();
+            }
+            period += 1;
+
             if mix.limit == RingLimit::Dry {
                 metrics.record_host_silence();
             }
-            period += 1;
-            if period > self.warmup_periods {
+            if mix.discarded > 0 {
+                metrics.record_discard(mix.discarded);
+            }
+            if !mix.overdue || mix.limit == RingLimit::Dry {
                 self.ctrl.update(mix.fill as f64, self.dt_s, mix.limit);
                 self.resampler.set_ratio(self.ctrl.ratio());
             }

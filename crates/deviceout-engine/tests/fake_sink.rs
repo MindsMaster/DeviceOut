@@ -4,10 +4,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use deviceout_core::{ring, RingProducer};
-use deviceout_engine::{
-    min_target_frames, start_with, EngineConfig, EngineHandle, EngineState, FaultKind, SourceBus,
-    DEFAULT_BLOCK_FRAMES,
-};
+use deviceout_engine::{start_with, EngineConfig, EngineHandle, EngineState, FaultKind, SourceBus};
 use deviceout_sink::{AudioSink, SampleFormat, SinkError, StreamFormat, WriteReport};
 
 const RATE: u32 = 48_000;
@@ -193,23 +190,21 @@ fn wait_for(
 }
 
 #[test]
-fn a_full_ring_is_trimmed_to_target_before_streaming() {
+fn a_backlog_is_trimmed_once_the_host_pushes_again() {
     let h = Harness::new();
-    let _tx = h.feed(CAPACITY, 0.25);
+    let mut tx = h.feed(CAPACITY - PERIOD, 0.25);
     let mut handle = h.start(h.opener(2, |_| Ok(None)));
-
     assert!(wait_for(&handle, Duration::from_secs(2), |h| {
         h.metrics().state() == EngineState::Running
     }));
-    let target = handle.metrics().target_frames() as u64;
-    assert!(
-        target >= min_target_frames(DEFAULT_BLOCK_FRAMES, PERIOD) as u64,
-        "目标水位低于下限: {target}"
-    );
-    assert_eq!(
-        handle.metrics().frames_discarded(),
-        CAPACITY as u64 - target
-    );
+    tx.push(&vec![0.25; PERIOD * CHANNELS]);
+
+    let entry = handle.metrics().target_frames() as usize + PERIOD;
+    assert!(wait_for(&handle, Duration::from_secs(2), |h| {
+        h.metrics().frames_discarded() > 0
+    }));
+    let kept = CAPACITY - handle.metrics().frames_discarded() as usize;
+    assert!(kept.abs_diff(entry) <= 4, "保留了 {kept} 帧 应为 {entry}");
     assert_eq!(handle.metrics().reconnects(), 0);
     assert!(handle.stop());
 }
@@ -218,13 +213,13 @@ fn a_full_ring_is_trimmed_to_target_before_streaming() {
 fn priming_times_out_and_the_stream_still_starts() {
     let h = Harness::new();
     let _tx = h.feed(0, 0.0);
-    let started = Instant::now();
     let handle = h.start(h.opener(2, |_| Ok(None)));
 
     assert!(wait_for(&handle, Duration::from_secs(2), |h| {
         h.metrics().state() == EngineState::Running
     }));
-    assert!(started.elapsed() >= Duration::from_millis(150));
+    let waited_s = h.written.load(Ordering::SeqCst) as f64 / f64::from(RATE);
+    assert!(waited_s >= config().prime_timeout_s - 0.02, "{waited_s}");
     assert!(wait_for(&handle, Duration::from_secs(1), |h| {
         h.metrics().host_silence() > 0
     }));

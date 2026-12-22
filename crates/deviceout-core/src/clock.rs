@@ -52,7 +52,6 @@ pub struct DriftController {
     filtered_fill: f64,
     integral: f64,
     correction: f64,
-    primed: bool,
 }
 
 impl DriftController {
@@ -82,7 +81,6 @@ impl DriftController {
             filtered_fill: target_frames,
             integral: 0.0,
             correction: 0.0,
-            primed: false,
         }
     }
 
@@ -90,12 +88,9 @@ impl DriftController {
         debug_assert!(dt_s > 0.0);
 
         if limit == RingLimit::Dry {
+            self.filtered_fill = self.target_frames;
+            self.correction = self.ki * self.integral;
             return self.ratio();
-        }
-
-        if !self.primed {
-            self.filtered_fill = fill_frames;
-            self.primed = true;
         }
 
         let alpha = dt_s / (self.lowpass_tau_s + dt_s);
@@ -175,7 +170,6 @@ impl DriftController {
         self.filtered_fill = self.target_frames;
         self.integral = 0.0;
         self.correction = 0.0;
-        self.primed = false;
     }
 }
 
