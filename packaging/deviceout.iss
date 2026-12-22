@@ -160,7 +160,9 @@ Name: "{app}\Contents\Resources"; Flags: uninsalwaysuninstall
 Type: files; Name: "{%TEMP}\deviceout-updater-*.exe"
 Type: files; Name: "{userappdata}\DeviceOut\deviceout-updater.exe"
 
+; 由 cargo xtask install 写入
 [UninstallDelete]
+Type: files; Name: "{app}\Contents\Resources\deviceout-install.txt"
 Type: dirifempty; Name: "{localappdata}\DeviceOut"
 
 [Code]

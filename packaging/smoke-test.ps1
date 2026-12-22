@@ -142,6 +142,7 @@ $lock.Close()
 Assert ($p.WaitForExit(60000) -and $p.ExitCode -eq 0) 'the installer goes on once the updater is gone'
 
 Write-Host 'Uninstall'
+Set-Content "$bundle\Contents\Resources\deviceout-install.txt" 'left by cargo xtask install'
 Start-Process "$data\uninstall\unins000.exe" -ArgumentList $quiet -Wait
 Assert (Wait-Until { -not (Test-Path $bundle) -and -not (Test-Path $updater) } 60) 'the plugin and the updater are gone'
 
