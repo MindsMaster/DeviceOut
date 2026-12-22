@@ -5,7 +5,7 @@ use parking_lot::{Mutex, RwLock};
 
 use deviceout_core::{ring, RingProducer};
 use deviceout_engine::{
-    min_total_ms, ring_capacity_for, start, EngineConfig, EngineHandle, EngineMetrics, SourceBus,
+    min_total_ms, ring_capacity_for, EngineConfig, EngineHandle, EngineMetrics, SourceBus,
 };
 
 pub(crate) const DEFAULT_TARGET_MS: u32 = 80;
@@ -15,6 +15,8 @@ pub(crate) const QUEUE_PERIOD_STEPS: &[u32] = &[1, 2, 3, 4];
 pub(crate) const DEFAULT_QUEUE_PERIODS: u32 = 4;
 
 const UNATTACHED: u64 = 0;
+
+type Start = fn(Arc<SourceBus>, EngineConfig) -> EngineHandle;
 
 static HOST_DROPS: AtomicU64 = AtomicU64::new(0);
 
@@ -60,6 +62,7 @@ struct Wiring {
 #[derive(Debug)]
 struct Device {
     id: String,
+    start: Start,
     wiring: Mutex<Wiring>,
     metrics: RwLock<Option<Arc<EngineMetrics>>>,
     target_ms: AtomicU32,
@@ -68,7 +71,7 @@ struct Device {
     exclusive: AtomicBool,
 }
 
-fn adopt(device_id: &str) -> Arc<Device> {
+fn adopt(device_id: &str, start: Start) -> Arc<Device> {
     let mut hub = hub().lock();
     hub.retain(|entry| entry.strong_count() > 0);
     let existing = hub
@@ -80,6 +83,7 @@ fn adopt(device_id: &str) -> Arc<Device> {
     }
     let device = Arc::new(Device {
         id: device_id.to_string(),
+        start,
         wiring: Mutex::new(Wiring {
             config: EngineConfig::default(),
             bus: Arc::new(SourceBus::default()),
@@ -185,24 +189,48 @@ impl Device {
             self.wire(wiring, &member);
         }
 
-        let engine = start(Arc::clone(&wiring.bus), wiring.config.clone());
+        let engine = (self.start)(Arc::clone(&wiring.bus), wiring.config.clone());
         *self.metrics.write() = Some(Arc::clone(engine.metrics()));
         wiring.engine = Some(engine);
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct EngineController {
+    start: Start,
     member: Arc<Member>,
     device: RwLock<Option<Arc<Device>>>,
     wanted: Mutex<Option<EngineConfig>>,
+    picked: Mutex<Option<String>>,
+    turn: Mutex<()>,
     target_ms: AtomicU32,
     floor_ms: AtomicU32,
     queue_periods: AtomicU32,
     exclusive: AtomicBool,
 }
 
+impl Default for EngineController {
+    fn default() -> Self {
+        Self::new(deviceout_engine::start)
+    }
+}
+
 impl EngineController {
+    fn new(start: Start) -> Self {
+        Self {
+            start,
+            member: Arc::default(),
+            device: RwLock::default(),
+            wanted: Mutex::default(),
+            picked: Mutex::default(),
+            turn: Mutex::default(),
+            target_ms: AtomicU32::default(),
+            floor_ms: AtomicU32::default(),
+            queue_periods: AtomicU32::default(),
+            exclusive: AtomicBool::default(),
+        }
+    }
+
     pub(crate) fn producer(&self) -> &Mutex<Option<RingProducer>> {
         &self.member.producer
     }
@@ -264,15 +292,26 @@ impl EngineController {
             Ordering::Relaxed,
         );
         self.exclusive.store(wanted.exclusive, Ordering::Relaxed);
+        let _turn = self.turn.lock();
         self.join(wanted, floor_ms)
     }
 
     pub(crate) fn deactivate(&self) {
+        let _turn = self.turn.lock();
+        *self.wanted.lock() = None;
         self.leave();
     }
 
     pub(crate) fn set_device_async(self: &Arc<Self>, device_id: String) {
-        self.spawn("deviceout-switch", move |ctl| ctl.set_device(device_id));
+        *self.picked.lock() = Some(device_id);
+        let ctl = Arc::clone(self);
+        crate::spawn::detach("deviceout-switch", move || {
+            let _turn = ctl.turn.lock();
+            let picked = ctl.picked.lock().take();
+            if let Some(device_id) = picked {
+                ctl.set_device(device_id);
+            }
+        });
     }
 
     pub(crate) fn request_target_ms(&self, ms: u32) -> u32 {
@@ -281,7 +320,7 @@ impl EngineController {
             return ms;
         }
         self.target_ms.store(ms, Ordering::Relaxed);
-        self.retune("deviceout-resize", move |device| {
+        self.retune("deviceout-resize", |device| {
             device.target_ms.store(ms, Ordering::Relaxed);
         });
         ms
@@ -293,7 +332,7 @@ impl EngineController {
             return periods;
         }
         self.queue_periods.store(periods, Ordering::Relaxed);
-        self.retune("deviceout-queue", move |device| {
+        self.retune("deviceout-queue", |device| {
             device.queue_periods.store(periods, Ordering::Relaxed);
         });
         periods
@@ -311,24 +350,17 @@ impl EngineController {
             return;
         }
         self.exclusive.store(exclusive, Ordering::Relaxed);
-        self.retune("deviceout-mode", move |device| {
+        self.retune("deviceout-mode", |device| {
             device.exclusive.store(exclusive, Ordering::Relaxed);
         });
     }
 
-    fn retune(&self, name: &str, set: impl FnOnce(&Device) + Send + 'static) {
+    fn retune(&self, name: &str, set: impl FnOnce(&Device)) {
         let Some(device) = self.device.read().clone() else {
             return;
         };
-        crate::spawn::detach(name, move || {
-            set(&device);
-            device.reshape();
-        });
-    }
-
-    fn spawn(self: &Arc<Self>, name: &str, job: impl FnOnce(&Self) + Send + 'static) {
-        let ctl = Arc::clone(self);
-        crate::spawn::detach(name, move || job(&ctl));
+        set(&device);
+        crate::spawn::detach(name, move || device.reshape());
     }
 
     fn set_device(&self, device_id: String) {
@@ -348,7 +380,7 @@ impl EngineController {
 
     fn join(&self, wanted: EngineConfig, floor_ms: u32) -> u32 {
         self.leave();
-        let device = adopt(&wanted.device_id);
+        let device = adopt(&wanted.device_id, self.start);
         let ms = device.admit(&self.member, &wanted, floor_ms);
         *self.wanted.lock() = Some(wanted);
         *self.device.write() = Some(device);
@@ -372,7 +404,120 @@ impl Drop for EngineController {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use deviceout_engine::start_with;
+    use deviceout_sink::{AudioSink, SampleFormat, SinkError, StreamFormat, WriteReport};
+
     use super::*;
+
+    const SLOW_OPEN: Duration = Duration::from_millis(400);
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    struct FakeSink;
+
+    impl AudioSink for FakeSink {
+        fn format(&self) -> StreamFormat {
+            StreamFormat {
+                sample_rate: 48_000,
+                channels: 2,
+                sample_format: SampleFormat::F32,
+            }
+        }
+        fn period_frames(&self) -> usize {
+            480
+        }
+        fn buffer_frames(&self) -> usize {
+            1_920
+        }
+        fn prefill_silence(&mut self) -> Result<usize, SinkError> {
+            Ok(1_920)
+        }
+        fn start(&mut self) -> Result<(), SinkError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), SinkError> {
+            Ok(())
+        }
+        fn write(&mut self, _: &[f32]) -> Result<WriteReport, SinkError> {
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(WriteReport::default())
+        }
+    }
+
+    fn fake_start(bus: Arc<SourceBus>, config: EngineConfig) -> EngineHandle {
+        if config.device_id.starts_with("slow") {
+            std::thread::sleep(SLOW_OPEN);
+        }
+        start_with(bus, config, |_: &EngineConfig| Ok(FakeSink))
+    }
+
+    fn running_on(device_id: &str) -> Arc<EngineController> {
+        let ctl = Arc::new(EngineController::new(fake_start));
+        let config = EngineConfig {
+            device_id: device_id.into(),
+            prime_timeout_s: 0.05,
+            ..EngineConfig::default()
+        };
+        ctl.initialize(config, DEFAULT_TARGET_MS, 44);
+        ctl
+    }
+
+    fn device_id(ctl: &EngineController) -> Option<String> {
+        ctl.device.read().as_ref().map(|d| d.id.clone())
+    }
+
+    fn engine_target_ms(ctl: &EngineController) -> f64 {
+        let device = ctl.device.read().clone().unwrap();
+        let wiring = device.wiring.lock();
+        wiring.config.target_ms
+    }
+
+    fn eventually(what: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + PATIENCE;
+        while !what() {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[test]
+    fn the_last_picked_device_wins_even_if_an_earlier_one_opens_slowly() {
+        let ctl = running_on("order-start");
+        ctl.set_device_async("slow-order-a".into());
+        std::thread::sleep(Duration::from_millis(50));
+        ctl.set_device_async("order-b".into());
+
+        assert!(eventually(|| Arc::strong_count(&ctl) == 1));
+        assert_eq!(device_id(&ctl).as_deref(), Some("order-b"));
+    }
+
+    #[test]
+    fn a_switch_still_opening_does_not_outlive_deactivation() {
+        let ctl = running_on("stop-start");
+        ctl.set_device_async("slow-stop-a".into());
+        std::thread::sleep(Duration::from_millis(50));
+        ctl.deactivate();
+
+        assert!(eventually(|| Arc::strong_count(&ctl) == 1));
+        assert_eq!(device_id(&ctl), None);
+    }
+
+    #[test]
+    fn changing_the_latency_back_at_once_keeps_the_last_value() {
+        let ctl = running_on("slow-latency");
+        ctl.request_target_ms(120);
+        ctl.request_target_ms(200);
+        assert_eq!(ctl.target_ms(), 200);
+        ctl.request_target_ms(DEFAULT_TARGET_MS);
+        assert_eq!(ctl.target_ms(), DEFAULT_TARGET_MS);
+
+        std::thread::sleep(SLOW_OPEN * 4);
+        assert_eq!(engine_target_ms(&ctl), f64::from(DEFAULT_TARGET_MS));
+    }
 
     #[test]
     fn the_floor_counts_the_device_queue_and_the_resampler_too() {
