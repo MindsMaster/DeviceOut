@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
-const BUNDLE_NAME: &str = "DeviceOut.vst3";
-const BINARY_RELATIVE: &str = "Contents/x86_64-win/DeviceOut.vst3";
+use deviceout_update::{bundle_dll, bundle_dll_locked, updater_exe, BUNDLE_NAME};
+
 const MARKER_RELATIVE: &str = "Contents/Resources/deviceout-install.txt";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,13 +83,6 @@ fn write_marker(bundle: &Path, scope: Scope, source: &Path) -> Result<()> {
         source.display()
     );
     fs::write(&path, body).with_context(|| format!("写入 {} 失败", path.display()))
-}
-
-fn is_locked(binary: &Path) -> bool {
-    if !binary.exists() {
-        return false;
-    }
-    fs::OpenOptions::new().write(true).open(binary).is_err()
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
@@ -182,13 +175,9 @@ pub fn install(args: &[String]) -> Result<()> {
             source.display()
         );
     }
-    let source_binary = source.join(BINARY_RELATIVE);
+    let source_binary = bundle_dll(&source);
     if !source_binary.exists() {
-        bail!(
-            "{} 不是有效的 VST3 包，缺少 {}",
-            source.display(),
-            BINARY_RELATIVE
-        );
+        bail!("不是有效的 VST3 包，缺少 {}", source_binary.display());
     }
 
     let target = scope.bundle_path()?;
@@ -199,11 +188,10 @@ pub fn install(args: &[String]) -> Result<()> {
         None => println!("  全新安装"),
     }
 
-    let target_binary = target.join(BINARY_RELATIVE);
-    if is_locked(&target_binary) {
+    if bundle_dll_locked(&target) {
         bail!(
             "插件正被宿主占用，无法覆盖：{}\n请关闭 DAW / OBS 后重试。",
-            target_binary.display()
+            target.display()
         );
     }
 
@@ -232,12 +220,10 @@ fn install_updater() -> Result<()> {
     if !src.is_file() {
         return Ok(());
     }
-    let dest_dir = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .context("LOCALAPPDATA")?
-        .join("DeviceOut");
-    fs::create_dir_all(&dest_dir)?;
-    let dest = dest_dir.join("deviceout-updater.exe");
+    let dest = updater_exe();
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir)?;
+    }
     fs::copy(&src, &dest).with_context(|| format!("复制 updater -> {}", dest.display()))?;
     println!("  updater {}", dest.display());
     Ok(())
@@ -267,7 +253,7 @@ pub fn uninstall(args: &[String]) -> Result<()> {
 
         let version = installed_version(&bundle).unwrap_or_else(|| "未知版本".to_string());
 
-        if is_locked(&bundle.join(BINARY_RELATIVE)) {
+        if bundle_dll_locked(&bundle) {
             println!("  {}：跳过，插件正被宿主占用", scope.label());
             blocked.push(bundle);
             continue;

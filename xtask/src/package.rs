@@ -4,11 +4,12 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
+use deviceout_update::BUNDLE_NAME;
+
 use crate::publish;
 
 const ISS_RELATIVE: &str = "packaging/deviceout.iss";
 const PACKAGE: &str = "deviceout-plugin";
-const BUNDLE_NAME: &str = "DeviceOut.vst3";
 const UPDATER: &str = "deviceout-updater";
 
 fn find_iscc() -> Option<PathBuf> {
