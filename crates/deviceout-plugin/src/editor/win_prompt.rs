@@ -888,7 +888,7 @@ pub(crate) fn ensure_noto_gdi() {
                 bytes.as_ptr() as *const _,
                 bytes.len() as u32,
                 std::ptr::null(),
-                &mut n,
+                std::ptr::from_mut(&mut n),
             );
         }
     });

@@ -670,7 +670,6 @@ dependencies = [
 name = "deviceout-sink"
 version = "1.2.0"
 dependencies = [
- "deviceout-core",
  "windows 0.62.2",
 ]
 
