@@ -592,6 +592,9 @@ impl<S: AudioSink> Worker<S> {
             }
 
             let elapsed = period as f64 * self.dt_s;
+            if let Some(gap) = mix.gap {
+                metrics.record_gap(elapsed, gap);
+            }
             let drift = self.ctrl.drift_ppm();
             metrics.publish(
                 mix.fill,

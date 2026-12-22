@@ -5,6 +5,9 @@ use deviceout_core::BridgeStats;
 use deviceout_sink::ExclusiveRefusal;
 
 use crate::error::Fault;
+use crate::mixer::Gap;
+
+const GAP_LOG: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineState {
@@ -90,6 +93,7 @@ pub struct EngineMetrics {
     reconnects: AtomicU64,
     frames_discarded: AtomicU64,
 
+    gaps: Mutex<Vec<(f64, Gap)>>,
     last_error: Mutex<Option<Fault>>,
     refusal: Mutex<Option<ExclusiveRefusal>>,
     refusal_unseen: AtomicBool,
@@ -147,6 +151,7 @@ impl EngineMetrics {
             settled: AtomicBool::new(false),
             reconnects: AtomicU64::new(0),
             frames_discarded: AtomicU64::new(0),
+            gaps: Mutex::new(Vec::with_capacity(GAP_LOG)),
             last_error: Mutex::new(None),
             refusal: Mutex::new(None),
             refusal_unseen: AtomicBool::new(false),
@@ -178,6 +183,20 @@ impl EngineMetrics {
     pub(crate) fn record_discard(&self, frames: usize) {
         self.frames_discarded
             .fetch_add(frames as u64, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_gap(&self, at_s: f64, gap: Gap) {
+        if let Ok(mut gaps) = self.gaps.try_lock() {
+            if gaps.len() < GAP_LOG {
+                gaps.push((at_s, gap));
+            }
+        }
+    }
+
+    pub(crate) fn take_gaps(&self, into: &mut Vec<(f64, Gap)>) {
+        if let Ok(mut gaps) = self.gaps.lock() {
+            into.extend(gaps.drain(..));
+        }
     }
 
     pub(crate) fn set_failed(&self, fault: Fault) {

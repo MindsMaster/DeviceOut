@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::metrics::EngineMetrics;
 use crate::mixer::SourceBus;
@@ -111,6 +111,7 @@ fn run(site: Site<'_>) {
     let mut pushed = stats.frames_pushed();
     let mut pulled = stats.frames_pulled();
     let mut pushes = stats.push_events();
+    let mut gaps = Vec::new();
 
     while wait(TICK, stop) {
         let now = Instant::now();
@@ -140,7 +141,7 @@ fn run(site: Site<'_>) {
             "e{engine} +{:.1}s push/s={push_rate:.1} pull/s={pull_rate:.1} calls={calls} \
              block={block:.0} src={}/{} fill={} lo={low} hi={high} smoothed={:.0} \
              drift={:+.1}ppm ratio={:.8} under={} over={} starve={} mute={:.2}s \
-             clamp={} queued={} padlo={} hostdrop={} hostquiet={} state={:?}",
+             clamp={} queued={} padlo={} hostdrop={} hostquiet={} hostgap={:.1}ms state={:?}",
             started.elapsed().as_secs_f64(),
             sources.live(),
             sources.joined(),
@@ -157,10 +158,21 @@ fn run(site: Site<'_>) {
             metrics.take_device_queue_low(),
             host_drops.map_or(0, |d| d.load(Ordering::Relaxed)),
             metrics.host_silence(),
+            stats.take_longest_push_gap_us() as f64 / 1.0e3,
             metrics.state(),
         );
         if writeln!(file, "{line}").is_err() {
             return;
+        }
+        metrics.take_gaps(&mut gaps);
+        for (at_s, gap) in gaps.drain(..) {
+            let _ = writeln!(
+                file,
+                "e{engine} gap run={at_s:.2}s silent={} hostgap={:.1}ms levels={:?}",
+                gap.silent_samples / header.channels as u64,
+                gap.host_gap_us as f64 / 1.0e3,
+                &gap.levels[..gap.joined.min(gap.levels.len())],
+            );
         }
         let _ = file.flush();
     }
@@ -183,13 +195,16 @@ fn wait(total: Duration, stop: &AtomicBool) -> bool {
 
 fn describe(engine: u64, h: &TraceHeader) -> String {
     format!(
-        "=== e{engine} run {} device={} ===\n\
+        "=== e{engine} run {} device={} unix={} ===\n\
          source_hz={:.0} sink_hz={:.0} channels={} block={} period={} min_period={} \
          queue={} exclusive={} refused={:?}\n\
          target_ms={:.1} target_frames={:.0} floor_frames={} capacity={} resampler_delay={}\n\
          device_buffer={} queue_limit={}",
         env!("CARGO_PKG_VERSION"),
         h.device_id,
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
         h.source_rate_hz,
         h.sink_rate_hz,
         h.channels,
