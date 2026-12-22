@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ hashFiles('Cargo.lock') }}
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      # 警告来自上游 nih_export_vst3 宏
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings -A semicolon-in-expressions-from-non-local-macros
+      - run: cargo test --locked --workspace
+
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: package-${{ hashFiles('Cargo.lock') }}
+      - run: cargo xtask package --no-feed
+      - name: Installer smoke test
+        shell: pwsh
+        run: |
+          $setup = Get-Item packaging\out\DeviceOut-Setup-*.exe
+          ./packaging/smoke-test.ps1 -Setup $setup.FullName -Version ($setup.BaseName -replace '^DeviceOut-Setup-')
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DeviceOut
+          path: |
+            packaging/out/DeviceOut-*
+            packaging/out/SHA256SUMS.txt
+          if-no-files-found: error
