@@ -29,5 +29,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[build-dependencies]
+winres = "0.1"
+
 [lints]
 workspace = true

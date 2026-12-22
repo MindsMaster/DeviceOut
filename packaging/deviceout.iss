@@ -15,6 +15,12 @@ AppPublisher={#MyPublisher}
 AppPublisherURL=https://github.com/MindsMaster/DeviceOut
 AppSupportURL=https://github.com/MindsMaster/DeviceOut/issues
 VersionInfoVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoDescription={#MyAppName} Setup
+VersionInfoCompany={#MyPublisher}
+VersionInfoCopyright={#MyPublisher}
+VersionInfoOriginalFileName={#MyAppName}-Setup-{#MyAppVersion}.exe
 
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
