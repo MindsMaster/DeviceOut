@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushOutcome {
@@ -65,6 +66,7 @@ pub struct BridgeStats {
     underrun_events: AtomicU64,
     samples_dropped: AtomicU64,
     samples_zero_filled: AtomicU64,
+    longest_push_gap_us: AtomicU64,
 }
 
 impl BridgeStats {
@@ -123,6 +125,15 @@ impl BridgeStats {
         self.samples_zero_filled.load(Ordering::Relaxed)
     }
 
+    pub fn note_push_gap_us(&self, gap_us: u64) {
+        self.longest_push_gap_us
+            .fetch_max(gap_us, Ordering::Relaxed);
+    }
+
+    pub fn take_longest_push_gap_us(&self) -> u64 {
+        self.longest_push_gap_us.swap(0, Ordering::Relaxed)
+    }
+
     pub fn is_clean(&self) -> bool {
         self.overrun_events() == 0 && self.underrun_events() == 0
     }
@@ -154,6 +165,7 @@ pub struct RingProducer {
     inner: rtrb::Producer<f32>,
     stats: Arc<BridgeStats>,
     channels: usize,
+    last_push: Option<Instant>,
 }
 
 fn whole_frames(samples: usize, channels: usize) -> usize {
@@ -166,6 +178,12 @@ impl RingProducer {
         let room = whole_frames(interleaved.len().min(self.inner.slots()), self.channels);
         if let Ok(chunk) = self.inner.write_chunk_uninit(room) {
             written = chunk.fill_from_iter(interleaved.iter().copied());
+        }
+
+        let now = Instant::now();
+        if let Some(last) = self.last_push.replace(now) {
+            let gap = now.duration_since(last).as_micros();
+            self.stats.note_push_gap_us(gap as u64);
         }
 
         let dropped = interleaved.len() - written;
@@ -262,6 +280,7 @@ pub fn ring(capacity_frames: usize, channels: usize) -> (RingProducer, RingConsu
             inner: producer,
             stats: Arc::clone(&stats),
             channels,
+            last_push: None,
         },
         RingConsumer {
             inner: consumer,
