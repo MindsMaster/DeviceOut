@@ -27,13 +27,14 @@ pub(super) struct Progress {
 pub(super) struct Known {
     pub pending: Option<PendingManifest>,
     pub state: State,
-    pub blocked: Option<Blocked>,
+    pub installed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Failed {
     Check,
     Install,
+    Elevated,
 }
 
 impl Known {
@@ -42,12 +43,12 @@ impl Known {
             pending: deviceout_update::pending_ready()
                 .filter(|p| deviceout_update::cmp_latest(&p.version, CURRENT) == Cmp::Newer),
             state: deviceout_update::load_state(),
-            blocked: deviceout_update::updater_blocked(),
+            installed: deviceout_update::updater_installed(),
         }
     }
 
     fn installable(&self) -> bool {
-        self.pending.is_some() && self.blocked.is_none()
+        self.pending.is_some() && self.installed
     }
 }
 
@@ -69,7 +70,7 @@ impl Progress {
     }
 
     pub(super) fn has_updater(&self) -> bool {
-        self.known.blocked != Some(Blocked::NotInstalled)
+        self.known.installed
     }
 
     pub(super) fn installable(&self) -> Option<&str> {
@@ -107,16 +108,21 @@ impl Progress {
         }
     }
 
-    pub(super) fn install(&mut self) {
+    pub(super) fn install(&mut self) -> bool {
         let started = deviceout_update::spawn_updater(&Task::ApplyPending);
         if self.accepted(started, Failed::Install) {
             self.install_started = Some(Instant::now());
         }
+        self.failed != Some(Failed::Elevated)
     }
 
     fn accepted(&mut self, started: Result<(), Blocked>, what: Failed) -> bool {
         self.read_at = None;
-        self.failed = (started == Err(Blocked::Failed)).then_some(what);
+        self.failed = match started {
+            Err(Blocked::Failed) => Some(what),
+            Err(Blocked::HostElevated) => Some(Failed::Elevated),
+            Err(Blocked::NotInstalled) | Ok(()) => None,
+        };
         if started == Err(Blocked::NotInstalled) {
             spawn::open_url(format!("{REPO_URL}/releases/latest"));
         }
@@ -161,18 +167,15 @@ pub(super) fn status_text(
     if checking {
         return (t.checking_status.into(), None);
     }
-    match (known.blocked, newer) {
-        (Some(Blocked::NotInstalled), _) => {
-            return with_tip(t.update_manual, t.update_manual_tip);
-        }
-        (Some(Blocked::HostElevated), Some(latest)) => {
-            let text = fill(t.update_available, &[("version", latest)]);
-            return with_tip(&text, t.update_elevated_tip);
-        }
-        (Some(Blocked::HostElevated), None) => {
-            return with_tip(t.update_elevated, t.update_elevated_tip);
-        }
-        (Some(Blocked::Failed) | None, _) => {}
+    if !known.installed {
+        return with_tip(t.update_manual, t.update_manual_tip);
+    }
+    if failed == Some(Failed::Elevated) {
+        let text = newer.map_or_else(
+            || t.update_elevated.into(),
+            |latest| fill(t.update_available, &[("version", latest)]),
+        );
+        return with_tip(&text, t.update_elevated_tip);
     }
     if failed == Some(Failed::Install) {
         return with_tip(t.install_failed, t.install_failed_tip);

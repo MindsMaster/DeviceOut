@@ -9,17 +9,20 @@ pub enum Blocked {
     Failed,
 }
 
-pub fn updater_blocked() -> Option<Blocked> {
-    if !paths::updater_exe().is_file() {
-        return Some(Blocked::NotInstalled);
-    }
-    // 用户可写路径不随提权宿主执行
-    uac_elevated().then_some(Blocked::HostElevated)
+pub fn updater_installed() -> bool {
+    paths::updater_exe().is_file()
 }
 
 pub fn spawn_updater(task: &Task) -> Result<(), Blocked> {
-    if let Some(blocked) = updater_blocked() {
-        return Err(blocked);
+    if !updater_installed() {
+        return Err(Blocked::NotInstalled);
+    }
+    // 用户可写路径不随提权宿主执行
+    #[cfg(windows)]
+    if uac_elevated() {
+        return crate::shell::open(&paths::updater_exe(), &task.args())
+            .then_some(())
+            .ok_or(Blocked::HostElevated);
     }
     let mut cmd = Command::new(paths::updater_exe());
     cmd.args(task.args())
@@ -60,9 +63,4 @@ fn uac_elevated() -> bool {
     };
     unsafe { CloseHandle(token) };
     ok != 0 && kind == TokenElevationTypeFull
-}
-
-#[cfg(not(windows))]
-fn uac_elevated() -> bool {
-    false
 }

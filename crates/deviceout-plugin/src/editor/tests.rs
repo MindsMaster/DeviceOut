@@ -1,6 +1,6 @@
 use super::*;
 use deviceout_i18n::Lang;
-use deviceout_update::{Blocked, State};
+use deviceout_update::State;
 
 fn wiring() -> Wiring {
     let params = Arc::new(DeviceOutParams::default());
@@ -240,6 +240,7 @@ fn a_failed_check_or_install_gets_guidance_in_every_language() {
                 last_error: Some(raw_error.into()),
                 ..Default::default()
             },
+            installed: true,
             ..Default::default()
         };
         let check_failed = (s.check_failed.to_string(), Some(s.check_failed_tip.into()));
@@ -266,21 +267,19 @@ fn a_blocked_updater_says_why_instead_of_the_last_result() {
     for lang in Lang::ALL {
         let s = lang.strings();
         let available = fill(s.update_available, &[("version", "9.0.0")]);
-        for (blocked, latest, status, tip) in [
+        let elevated = Some(update::Failed::Elevated);
+        for (installed, failed, latest, status, tip) in [
+            (false, None, None, s.update_manual, s.update_manual_tip),
             (
-                Blocked::NotInstalled,
-                None,
-                s.update_manual,
-                s.update_manual_tip,
-            ),
-            (
-                Blocked::HostElevated,
+                true,
+                elevated,
                 None,
                 s.update_elevated,
                 s.update_elevated_tip,
             ),
             (
-                Blocked::HostElevated,
+                true,
+                elevated,
                 Some("9.0.0"),
                 &available,
                 s.update_elevated_tip,
@@ -292,10 +291,10 @@ fn a_blocked_updater_says_why_instead_of_the_last_result() {
                     last_latest: latest.map(Into::into),
                     ..Default::default()
                 },
-                blocked: Some(blocked),
+                installed,
                 ..Default::default()
             };
-            let (text, hint) = update::status_text("1.2.1", &known, false, None, s);
+            let (text, hint) = update::status_text("1.2.1", &known, false, failed, s);
             assert_eq!(text, status);
             assert_eq!(hint.as_deref(), Some(tip));
             assert!(!status.is_empty() && !tip.is_empty(), "{}", lang.tag());

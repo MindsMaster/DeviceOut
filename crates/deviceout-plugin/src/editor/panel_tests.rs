@@ -286,6 +286,7 @@ fn check_every_scene(lang: Lang) {
             (t.exclusive_not_allowed, None),
             (t.exclusive_bad_format, None),
             (t.feedback_on_github, None),
+            (t.update_elevated_tip, None),
         ] {
             stage.alert = Some(Alert {
                 tone: draw::AMBER,

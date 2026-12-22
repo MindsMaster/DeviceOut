@@ -321,7 +321,11 @@ fn apply(
         }
         Action::Telemetry(on) => deviceout_update::telemetry::set_enabled(on),
         Action::CheckUpdate => state.update.check(bundle),
-        Action::InstallUpdate => state.update.install(),
+        Action::InstallUpdate => {
+            if !state.update.install() {
+                state.notice = Some((draw::AMBER, t().update_elevated_tip.into()));
+            }
+        }
         Action::Open(link) => match link {
             Link::GitHub => spawn::open_url(REPO_URL),
             Link::Discord => spawn::open_url(DISCORD_URL),
