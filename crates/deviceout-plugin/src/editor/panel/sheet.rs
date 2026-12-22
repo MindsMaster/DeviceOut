@@ -182,7 +182,7 @@ impl Panel {
             },
         );
         if language.clicked() {
-            self.toggle_menu(ui, view, MenuKind::Language, area.left_top());
+            self.toggle_menu(ui, view, MenuKind::Language, language.id, area.left_top());
         }
 
         let y = row(ui, t.usage_stats, SHEET_ROW, 22.5);

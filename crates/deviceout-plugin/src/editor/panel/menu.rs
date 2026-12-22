@@ -48,18 +48,26 @@ struct MenuRow {
 #[derive(Debug, Clone)]
 pub(super) struct Menu {
     pub(super) kind: MenuKind,
+    owner: egui::Id,
     rows: Vec<MenuRow>,
     rect: Rect,
     scroll: usize,
 }
 
 impl Panel {
-    pub(super) fn toggle_menu(&mut self, ui: &Ui, view: &View<'_>, kind: MenuKind, at: Pos2) {
+    pub(super) fn toggle_menu(
+        &mut self,
+        ui: &Ui,
+        view: &View<'_>,
+        kind: MenuKind,
+        owner: egui::Id,
+        at: Pos2,
+    ) {
         if self.menu.live().is_some_and(|m| m.kind == kind) {
             self.close_menu();
             return;
         }
-        let menu = Menu::new(ui.ctx(), view, kind, at);
+        let menu = Menu::new(ui.ctx(), view, kind, owner, at);
         self.close_menu();
         self.highlight = None;
         self.tip = None;
@@ -107,9 +115,8 @@ impl Panel {
                 .flatten()
         });
         if let (Some(menu), Some(at)) = (self.menu.live(), outside) {
-            let on_owner = self
-                .owner_rect(ui, menu.kind)
-                .is_some_and(|r| r.contains(at));
+            let owner = ui.ctx().read_response(menu.owner);
+            let on_owner = owner.is_some_and(|r| r.rect.contains(at));
             if !menu.rect.contains(at) && !on_owner {
                 self.close_menu();
             }
@@ -122,18 +129,6 @@ impl Panel {
             }
             self.actions.push(action);
         }
-    }
-
-    fn owner_rect(&self, ui: &Ui, kind: MenuKind) -> Option<Rect> {
-        let key = match kind {
-            MenuKind::Device => "device",
-            MenuKind::Buffer => "buffer",
-            MenuKind::Mode => "mode",
-            MenuKind::Language => "language",
-        };
-        ui.ctx()
-            .read_response(ui.id().with((key, false)))
-            .map(|r| r.rect)
     }
 
     fn menu_body(
@@ -324,7 +319,13 @@ impl Menu {
         }
     }
 
-    fn new(ctx: &egui::Context, view: &View<'_>, kind: MenuKind, at: Pos2) -> Self {
+    fn new(
+        ctx: &egui::Context,
+        view: &View<'_>,
+        kind: MenuKind,
+        owner: egui::Id,
+        at: Pos2,
+    ) -> Self {
         let rows = Self::rows(view, kind);
         let shown = rows.len().min(MAX_DEVICE_ROWS) as f32;
         let above =
@@ -357,6 +358,7 @@ impl Menu {
         };
         Self {
             kind,
+            owner,
             rows,
             rect,
             scroll,

@@ -166,11 +166,15 @@ impl Stage {
         self.press(at, false);
     }
 
-    fn click_text(&mut self, text: &str) {
+    fn place(&self, text: &str) -> Pos2 {
         let texts = self.top_texts();
         let found = texts.iter().rev().find(|t| t.galley.job.text == text);
         let found = found.unwrap_or_else(|| panic!("{text:?} is not on screen"));
-        self.click(bounds(found).center());
+        bounds(found).center()
+    }
+
+    fn click_text(&mut self, text: &str) {
+        self.click(self.place(text));
     }
 
     fn key(&mut self, key: Key) {
@@ -481,6 +485,29 @@ fn a_chip_opens_and_closes_its_menu() {
     stage.click(pos2(600.0, 200.0));
     stage.wait(0.3);
     assert!(!stage.shows(refresh));
+}
+
+#[test]
+fn a_second_click_on_its_button_closes_a_menu() {
+    let t = Lang::En.strings();
+    for (button, row, in_settings) in [
+        ("S82", t.refresh_devices, false),
+        ("40 ms", "20 ms", false),
+        (t.mode_exclusive, t.mode_shared, false),
+        (Lang::En.native_name(), t.follow_system, true),
+    ] {
+        let mut stage = stage();
+        if in_settings {
+            stage.click(GEAR);
+            stage.wait(0.3);
+        }
+        let button = stage.place(button);
+        for opened in [true, false, true, false] {
+            stage.click(button);
+            stage.wait(0.3);
+            assert_eq!(stage.shows(row), opened, "{row}");
+        }
+    }
 }
 
 #[test]

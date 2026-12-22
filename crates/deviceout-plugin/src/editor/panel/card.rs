@@ -371,7 +371,7 @@ impl Panel {
                 self.explain(&response, hint);
             }
             if response.clicked() {
-                self.toggle_menu(ui, view, *kind, rect.left_top());
+                self.toggle_menu(ui, view, *kind, response.id, rect.left_top());
             }
         }
 
