@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic_write, paths};
+use crate::{atomic_write, now_ms, paths};
 
 pub const OUTBOX_CAP: usize = 8;
 pub const SENT_CAP: usize = 20;
@@ -146,13 +146,6 @@ pub fn cleanup_capped_dir(dir: &Path, cap: usize) {
     for path in files.into_iter().take(extra) {
         let _ = std::fs::remove_file(path);
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 pub(crate) fn random_id() -> String {

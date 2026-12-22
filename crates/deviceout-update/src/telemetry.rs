@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use crate::schedule::within;
 use crate::ui_json::{load_ui_json, update_ui_json, UiJson};
-use crate::{outbox, spawn_updater};
+use crate::{outbox, spawn_updater, unix_now};
 
 pub const DEFAULT_PING_GAP_SECS: i64 = 5 * 60;
 const RETRY_GAP_SECS: i64 = 60;
@@ -95,13 +95,6 @@ fn jitter(secs: i64) -> i64 {
     hasher.write_i64(secs);
     let delta = (hasher.finish() % (span as u64 * 2 + 1)) as i64 - span;
     (secs + delta).clamp(MIN_GAP_SECS, MAX_GAP_SECS)
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 fn valid_id(s: &str) -> bool {

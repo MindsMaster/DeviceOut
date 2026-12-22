@@ -63,7 +63,7 @@ pub fn write_panic(info: &dyn std::fmt::Display) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let ts = now_stamp();
+    let ts = crate::unix_now();
     let mut line = format!("{ts} panic: {info}\n");
     line = sanitize_user_paths(&line);
     use std::io::Write;
@@ -246,14 +246,6 @@ fn ram_mb() -> Option<(u64, u64)> {
     {
         None
     }
-}
-
-fn now_stamp() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("{secs}")
 }
 
 #[cfg(test)]

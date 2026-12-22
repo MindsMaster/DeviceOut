@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use deviceout_update::outbox::{self, MAX_ATTEMPTS};
-use deviceout_update::paths;
+use deviceout_update::{now_ms, paths};
 
 use crate::logutil;
 
@@ -140,13 +140,6 @@ fn short_http_error(code: u16, body: &str) -> String {
 fn backoff_ms(attempts: u32) -> u64 {
     let mins = 1u64 << attempts.min(6);
     mins.saturating_mul(60_000)
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

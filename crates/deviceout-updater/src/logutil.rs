@@ -22,10 +22,7 @@ pub fn log(msg: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let ts = deviceout_update::unix_now();
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

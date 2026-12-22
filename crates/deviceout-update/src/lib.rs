@@ -1,3 +1,4 @@
+mod clock;
 mod diag;
 mod feed;
 mod lock;
@@ -12,6 +13,7 @@ pub mod telemetry;
 mod ui_json;
 mod version;
 
+pub use clock::{now_ms, unix_now};
 pub use diag::{build_diagnostics, os_short, sanitize_user_paths, write_panic};
 pub use feed::{parse_feed, Feed};
 pub use outbox::{

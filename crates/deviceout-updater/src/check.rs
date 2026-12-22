@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 
 use deviceout_update::paths;
-use deviceout_update::{schedule, Cmp, Feed, PendingManifest, State};
+use deviceout_update::{schedule, unix_now, Cmp, Feed, PendingManifest, State};
 
-use crate::{logutil, unix_now};
+use crate::logutil;
 
 const FEED_MAX_BYTES: u64 = 64 * 1024;
 const SETUP_MAX_BYTES: u64 = 256 * 1024 * 1024;

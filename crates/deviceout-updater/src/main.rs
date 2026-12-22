@@ -115,10 +115,3 @@ fn cleanup_temp_copies() {
     }
     let _ = paths::appdata_dir();
 }
-
-pub(crate) fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
