@@ -60,7 +60,11 @@ pub fn package(args: &[String]) -> Result<()> {
         bail!("版本号必须是纯 major.minor.patch，当前为 {version}");
     }
     let skip_build = args.iter().any(|a| a == "--no-build");
+    let skip_feed = args.iter().any(|a| a == "--no-feed");
     let upload = args.iter().any(|a| a == "--upload");
+    if skip_feed && upload {
+        bail!("--upload 需要 feed，不能和 --no-feed 同时给");
+    }
 
     println!("DeviceOut {version} - 安装包");
 
@@ -120,26 +124,69 @@ pub fn package(args: &[String]) -> Result<()> {
         bail!("Inno Setup 编译失败（退出码 {:?}）", status.code());
     }
 
-    let setup_name = format!("DeviceOut-Setup-{version}.exe");
-    let out = Path::new("packaging").join("out").join(&setup_name);
+    let out_dir = Path::new("packaging").join("out");
+    let setup = out_dir.join(format!("DeviceOut-Setup-{version}.exe"));
+    if !setup.is_file() {
+        bail!("Inno 成功，但找不到产物：{}", setup.display());
+    }
+    let zip = out_dir.join(format!("DeviceOut-{version}-vst3.zip"));
+    write_zip(&bundle, &zip)?;
+    let sums = out_dir.join("SHA256SUMS.txt");
+    fs::write(&sums, checksums(&[&setup, &zip])?)?;
+
     println!();
-    if !out.is_file() {
-        println!("Inno 成功，产物未在预期路径，请查看 packaging\\out\\");
+    for path in [&setup, &zip, &sums] {
+        println!("{}（{} 字节）", path.display(), fs::metadata(path)?.len());
+    }
+
+    if skip_feed {
+        println!("跳过 feed 和签名（--no-feed）");
         return Ok(());
     }
-    let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-    println!("安装包：{}（{} 字节）", out.display(), size);
-
-    let (json_path, sig_path) = write_feed(&out, version)?;
+    let (json_path, sig_path) = write_feed(&setup, version)?;
     println!("feed：{}", json_path.display());
     println!("sig：{}", sig_path.display());
 
     if upload {
-        publish::upload(&out, &sig_path, &json_path)?;
+        publish::upload(&setup, &sig_path, &json_path)?;
         println!("已上传 latest.json -> raw-releases");
     }
 
     Ok(())
+}
+
+fn write_zip(bundle: &Path, zip: &Path) -> Result<()> {
+    let root = std::env::var_os("SystemRoot").context("读不到 SystemRoot")?;
+    // Git 自带的 GNU tar 不支持 zip 须用系统的 bsdtar
+    let tar = PathBuf::from(root).join("System32").join("tar.exe");
+    let parent = bundle.parent().context("bundle 没有上级目录")?;
+    let status = Command::new(&tar)
+        .args(["-a", "-c", "-f"])
+        .arg(zip)
+        .arg("-C")
+        .arg(parent)
+        .arg(BUNDLE_NAME)
+        .status()
+        .with_context(|| format!("启动 {} 失败", tar.display()))?;
+    if !status.success() {
+        bail!("压缩 .vst3 失败（退出码 {:?}）", status.code());
+    }
+    Ok(())
+}
+
+/// 格式与 sha256sum 的输出一致
+fn checksums(files: &[&Path]) -> Result<String> {
+    let mut out = String::new();
+    for path in files {
+        let sha = deviceout_update::sha256_file(path)
+            .with_context(|| format!("读 {}", path.display()))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("产物文件名")?;
+        out.push_str(&format!("{sha}  {name}\n"));
+    }
+    Ok(out)
 }
 
 fn write_feed(setup: &Path, version: &str) -> Result<(PathBuf, PathBuf)> {
@@ -180,4 +227,21 @@ fn load_sign_key() -> Result<[u8; 32]> {
     let mut arr = [0u8; 32];
     arr.copy_from_slice(&bytes);
     Ok(arr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksums_list_bare_names_in_sha256sum_format() {
+        let path = std::env::temp_dir().join(format!("deviceout-sums-{}.bin", std::process::id()));
+        fs::write(&path, b"abc").unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(
+            checksums(&[&path]).unwrap(),
+            format!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  {name}\n")
+        );
+        let _ = fs::remove_file(&path);
+    }
 }

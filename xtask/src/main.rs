@@ -31,8 +31,9 @@ fn print_usage() {
   install --source <包路径>  指定 .vst3 包
 
 发布
-  package                    构建并编出 setup.exe + latest.json/.sig
+  package                    构建并编出安装包、.vst3 压缩包、SHA256SUMS.txt 和 feed
   package --no-build         用现有产物
+  package --no-feed          跳过 feed 和签名（无需私钥）
   package --upload           按序 PUT 到 Nexus raw-releases
 
 卸载
