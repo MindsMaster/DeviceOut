@@ -6,15 +6,16 @@ use windows_sys::core::{w, PCWSTR};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU,
+    GetAsyncKeyState, GetFocus, SetFocus, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetPropW, IsWindow, RemovePropW, SetPropW, SetWindowsHookExW,
     TranslateMessage, UnhookWindowsHookEx, HC_ACTION, MSG, PM_REMOVE, WH_GETMESSAGE, WM_CHAR,
-    WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_NULL,
+    WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NULL,
 };
 
 const CLAIM: PCWSTR = w!("DeviceOut.Keys");
+const COMPOSING: PCWSTR = w!("DeviceOut.Composing");
 const EXTENDED: LPARAM = 1 << 24;
 /// 左 Ctrl 的扫描码和松开标志
 const CONTROL_RELEASED: LPARAM = 0xC01D_0001;
@@ -87,6 +88,29 @@ impl Claim {
     }
 }
 
+/// 点击结束拼字时 输入法会吞掉按下
+pub(super) fn note_composing(window: HWND, composing: bool) {
+    unsafe {
+        if composing {
+            SetPropW(window, COMPOSING, 1 as _);
+        } else if GetAsyncKeyState(i32::from(VK_LBUTTON)) >= 0 {
+            RemovePropW(window, COMPOSING);
+        }
+    }
+}
+
+unsafe fn restore_press(msg: &MSG) {
+    let clicked = matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONUP);
+    unsafe {
+        if clicked && !RemovePropW(msg.hwnd, COMPOSING).is_null() && msg.message == WM_LBUTTONUP {
+            DispatchMessageW(&MSG {
+                message: WM_LBUTTONDOWN,
+                ..*msg
+            });
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Hook(isize);
 
@@ -116,6 +140,7 @@ fn install() -> isize {
 unsafe extern "system" fn before_host(code: i32, removed: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && removed == PM_REMOVE as WPARAM {
         let msg = unsafe { &mut *(lparam as *mut MSG) };
+        unsafe { restore_press(msg) };
         if Keys::of(msg.hwnd).cover(msg) {
             let taken = *msg;
             msg.message = WM_NULL;
@@ -170,7 +195,10 @@ mod tests {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if matches!(message, WM_KEYDOWN | WM_KEYUP | WM_CHAR) {
+        if matches!(
+            message,
+            WM_KEYDOWN | WM_KEYUP | WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONUP
+        ) {
             SEEN.with_borrow_mut(|seen| seen.push((message, wparam as u16)));
             return 0;
         }
@@ -310,6 +338,30 @@ mod tests {
         assert_eq!(shortcuts, [(WM_KEYDOWN, VK_SPACE), (WM_KEYUP, VK_SPACE)]);
         assert!(typed.contains(&(WM_CHAR, VK_ESCAPE)), "{typed:?}");
         assert!(typed.iter().all(|(_, key)| *key == VK_ESCAPE), "{typed:?}");
+    }
+
+    #[test]
+    fn a_press_swallowed_by_the_input_method_is_put_back() {
+        let stage = Stage::new();
+        let clicks = |messages: &[u32]| -> Vec<u32> {
+            for message in messages {
+                unsafe { PostMessageW(stage.editor, *message, 0, 0) };
+            }
+            let (seen, _) = stage.run_host();
+            seen.iter().map(|(message, _)| *message).collect()
+        };
+        let whole = [WM_LBUTTONDOWN, WM_LBUTTONUP];
+
+        note_composing(stage.editor, true);
+        assert_eq!(clicks(&[WM_LBUTTONUP]), whole);
+        assert_eq!(clicks(&[WM_LBUTTONUP]), [WM_LBUTTONUP]);
+
+        note_composing(stage.editor, true);
+        assert_eq!(clicks(&whole), whole);
+
+        note_composing(stage.editor, true);
+        note_composing(stage.editor, false);
+        assert_eq!(clicks(&[WM_LBUTTONUP]), [WM_LBUTTONUP]);
     }
 
     #[test]

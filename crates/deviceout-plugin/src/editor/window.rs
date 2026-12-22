@@ -6,14 +6,15 @@ use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::WindowFromDC;
 use windows_sys::Win32::Graphics::OpenGL::wglGetCurrentDC;
 use windows_sys::Win32::UI::Input::Ime::{
-    ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT, COMPOSITIONFORM,
+    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT,
+    COMPOSITIONFORM, GCS_COMPSTR,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, IsIconic, IsWindowVisible, SetTimer, SystemParametersInfoW, GA_ROOT,
     SPI_GETCLIENTAREAANIMATION,
 };
 
-use super::keys::{Claim, Keys};
+use super::keys::{note_composing, Claim, Keys};
 
 /// baseview 的刷新定时器和间隔
 const FRAME_TIMER: usize = 4242;
@@ -65,6 +66,7 @@ impl Window {
     pub(super) fn claim_keys(&mut self, keys: Keys, clicked: bool) {
         if let Some(window) = self.handle() {
             self.claim.update(window, keys, clicked);
+            note_composing(window, composing(window));
         }
     }
 
@@ -94,6 +96,18 @@ impl Window {
                 ImmReleaseContext(window, input);
             }
         }
+    }
+}
+
+fn composing(window: HWND) -> bool {
+    unsafe {
+        let input = ImmGetContext(window);
+        if input.is_null() {
+            return false;
+        }
+        let bytes = ImmGetCompositionStringW(input, GCS_COMPSTR, std::ptr::null_mut(), 0);
+        ImmReleaseContext(window, input);
+        bytes > 0
     }
 }
 
