@@ -7,6 +7,7 @@ use nih_plug_egui::EguiState;
 use parking_lot::RwLock;
 
 use deviceout_engine::{EngineConfig, EngineState, Fault};
+use deviceout_update::Task;
 
 mod devices;
 mod editor;
@@ -223,10 +224,10 @@ fn kick_updater() {
         }));
 
         if let Some(bundle) = deviceout_update::loaded_bundle_path() {
-            deviceout_update::spawn_updater(&[bundle.as_os_str()]);
+            deviceout_update::spawn_updater(&Task::Check { bundle, now: false });
         }
         if !deviceout_update::list_json(&deviceout_update::outbox_dir()).is_empty() {
-            deviceout_update::spawn_updater(&[std::ffi::OsStr::new("--send-outbox")]);
+            deviceout_update::spawn_updater(&Task::SendOutbox);
         }
     });
 }

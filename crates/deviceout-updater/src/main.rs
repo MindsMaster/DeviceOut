@@ -9,84 +9,62 @@ mod mutex;
 mod outbox_send;
 mod ping;
 
-use std::path::PathBuf;
-
-use deviceout_update::paths;
+use deviceout_update::{paths, Task};
 
 const UPDATE_MUTEX: &str = "Local\\DeviceOut.Update";
 const OUTBOX_MUTEX: &str = "Local\\DeviceOut.Outbox";
 const PING_MUTEX: &str = "Local\\DeviceOut.Ping";
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let send_outbox = args.iter().any(|a| a == "--send-outbox");
-    let apply_pending = args.iter().any(|a| a == "--apply-pending");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     let from_temp = args.iter().any(|a| a == "--from-temp");
-    let check_now = args.iter().any(|a| a == "--check-now");
-    let do_ping = args.iter().any(|a| a == "--ping");
-    let plugin_version = args
-        .windows(2)
-        .find(|w| w[0] == "--plugin-version")
-        .map(|w| w[1].clone());
-
-    if do_ping {
-        let Some(_guard) = mutex::try_acquire(PING_MUTEX) else {
-            return;
-        };
-        logutil::set_update();
-        ping::run(plugin_version.as_deref());
-        return;
-    }
-
-    if send_outbox {
-        let Some(_guard) = mutex::try_acquire(OUTBOX_MUTEX) else {
-            return;
-        };
-        logutil::set_feedback();
-        if let Err(e) = outbox_send::send_all() {
-            logutil::log(&format!("outbox: {e:#}"));
-        }
-        return;
-    }
-
-    if apply_pending {
-        let Some(_guard) = mutex::wait_acquire(UPDATE_MUTEX, 60_000) else {
-            return;
-        };
-        logutil::set_update();
-        cleanup_temp_copies();
-        if let Err(e) = apply::apply_pending(from_temp) {
-            logutil::log(&format!("apply: {e:#}"));
-        }
-        return;
-    }
-
-    let Some(_guard) = (if check_now {
-        mutex::wait_acquire(UPDATE_MUTEX, 15_000)
-    } else {
-        mutex::try_acquire(UPDATE_MUTEX)
-    }) else {
+    let Some(task) = Task::parse(&args) else {
+        logutil::log("refused: no task and no valid bundle path");
         return;
     };
-    logutil::set_update();
-    cleanup_temp_copies();
-
-    let bundle = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .map(PathBuf::from)
-        .filter(|p| deviceout_update::valid_bundle_path(p));
-    let Some(bundle) = bundle else {
-        logutil::log("check: refused, no valid bundle path argument");
-        return;
-    };
-
-    let force = check_now || std::env::var_os("DEVICEOUT_FORCE_CHECK").is_some();
-    if let Err(e) = check::run(&bundle, force) {
-        logutil::log(&format!("check: {e:#}"));
-        let mut state = deviceout_update::load_state();
-        state.last_error = Some(format!("{e:#}"));
-        let _ = deviceout_update::save_state(&state);
+    match task {
+        Task::Ping { plugin_version } => {
+            let Some(_guard) = mutex::try_acquire(PING_MUTEX) else {
+                return;
+            };
+            ping::run(plugin_version.as_deref());
+        }
+        Task::SendOutbox => {
+            let Some(_guard) = mutex::try_acquire(OUTBOX_MUTEX) else {
+                return;
+            };
+            logutil::set_feedback();
+            if let Err(e) = outbox_send::send_all() {
+                logutil::log(&format!("outbox: {e:#}"));
+            }
+        }
+        Task::ApplyPending => {
+            let Some(_guard) = mutex::wait_acquire(UPDATE_MUTEX, 60_000) else {
+                return;
+            };
+            cleanup_temp_copies();
+            if let Err(e) = apply::apply_pending(from_temp) {
+                logutil::log(&format!("apply: {e:#}"));
+            }
+        }
+        Task::Check { bundle, now } => {
+            let guard = if now {
+                mutex::wait_acquire(UPDATE_MUTEX, 15_000)
+            } else {
+                mutex::try_acquire(UPDATE_MUTEX)
+            };
+            let Some(_guard) = guard else {
+                return;
+            };
+            cleanup_temp_copies();
+            let force = now || std::env::var_os("DEVICEOUT_FORCE_CHECK").is_some();
+            if let Err(e) = check::run(&bundle, force) {
+                logutil::log(&format!("check: {e:#}"));
+                let mut state = deviceout_update::load_state();
+                state.last_error = Some(format!("{e:#}"));
+                let _ = deviceout_update::save_state(&state);
+            }
+        }
     }
 }
 

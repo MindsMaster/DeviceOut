@@ -1,9 +1,8 @@
-use std::ffi::OsStr;
 use std::process::{Command, Stdio};
 
-use crate::paths;
+use crate::{paths, Task};
 
-pub fn spawn_updater(args: &[&OsStr]) {
+pub fn spawn_updater(task: &Task) {
     // 用户可写路径不随提权宿主执行
     if uac_elevated() {
         return;
@@ -13,7 +12,7 @@ pub fn spawn_updater(args: &[&OsStr]) {
         return;
     }
     let mut cmd = Command::new(exe);
-    cmd.args(args)
+    cmd.args(task.args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

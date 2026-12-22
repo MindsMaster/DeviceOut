@@ -9,10 +9,6 @@ pub fn set_feedback() {
     FEEDBACK.store(true, Ordering::Relaxed);
 }
 
-pub fn set_update() {
-    FEEDBACK.store(false, Ordering::Relaxed);
-}
-
 pub fn log(msg: &str) {
     let path = if FEEDBACK.load(Ordering::Relaxed) {
         paths::feedback_log_path()

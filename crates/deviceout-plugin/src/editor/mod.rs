@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,6 +10,7 @@ use deviceout_engine::{Fault, FaultKind};
 use deviceout_i18n::{fill, t, Strings};
 use deviceout_sink::{SampleFormat, StreamFormat};
 use deviceout_update::outbox::FeedbackKind;
+use deviceout_update::Task;
 
 use crate::{
     spawn, DeviceOutParams, Devices, EngineController, UiState, DEFAULT_QUEUE_PERIODS,
@@ -829,7 +829,7 @@ fn update_row(ui: &mut egui::Ui, state: &mut EditorUi, bundle: Option<&PathBuf>)
                 if widgets::primary_button(ui, t().install).clicked() {
                     state.install_started = Some(Instant::now());
                     state.update_view = None;
-                    deviceout_update::spawn_updater(&[OsStr::new("--apply-pending")]);
+                    deviceout_update::spawn_updater(&Task::ApplyPending);
                 }
             });
         }
@@ -850,7 +850,10 @@ fn button_width(ui: &egui::Ui, label: &str) -> f32 {
 
 fn spawn_check_now(bundle: Option<&PathBuf>) {
     if let Some(path) = bundle {
-        deviceout_update::spawn_updater(&[path.as_os_str(), OsStr::new("--check-now")]);
+        deviceout_update::spawn_updater(&Task::Check {
+            bundle: path.clone(),
+            now: true,
+        });
     }
 }
 
@@ -1008,7 +1011,7 @@ fn poll_prompt(state: &mut EditorUi) {
     }
     match queue_feedback(wait.kind, message, &contact, wait.diag.take()) {
         Ok(id) => {
-            deviceout_update::spawn_updater(&[OsStr::new("--send-outbox")]);
+            deviceout_update::spawn_updater(&Task::SendOutbox);
             state.send_watch = Some((id, Instant::now()));
             state.note = Some((Instant::now(), t().sending.into(), theme::TEXT_DIM));
         }

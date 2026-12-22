@@ -9,6 +9,7 @@ pub mod schedule;
 mod sign;
 mod spawn;
 mod state;
+mod task;
 pub mod telemetry;
 mod ui_json;
 mod version;
@@ -30,6 +31,7 @@ pub use pending::{pending_ready, read_manifest, write_manifest, PendingManifest}
 pub use sign::{sign, verify, PUBLIC_KEYS};
 pub use spawn::spawn_updater;
 pub use state::{load_state, save_state, State};
+pub use task::Task;
 pub use ui_json::{load_ui_json, update_ui_json, UiJson};
 pub use version::{
     bundle_dll_locked, bundle_writable, cmp_latest, file_version_string, loaded_bundle_path,

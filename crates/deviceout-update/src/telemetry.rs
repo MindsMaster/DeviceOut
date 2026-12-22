@@ -1,8 +1,6 @@
-use std::ffi::OsStr;
-
 use crate::schedule::within;
 use crate::ui_json::{load_ui_json, update_ui_json, UiJson};
-use crate::{outbox, spawn_updater, unix_now};
+use crate::{outbox, spawn_updater, unix_now, Task};
 
 pub const DEFAULT_PING_GAP_SECS: i64 = 5 * 60;
 const RETRY_GAP_SECS: i64 = 60;
@@ -39,11 +37,9 @@ pub fn spawn_ping(version: &str) {
     }) else {
         return;
     };
-    spawn_updater(&[
-        OsStr::new("--ping"),
-        OsStr::new("--plugin-version"),
-        OsStr::new(version),
-    ]);
+    spawn_updater(&Task::Ping {
+        plugin_version: Some(version.to_string()),
+    });
 }
 
 pub fn record_ping_ok(next_secs: Option<i64>) {
