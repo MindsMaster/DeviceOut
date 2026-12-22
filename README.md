@@ -68,7 +68,7 @@ The result should match the line for that file in `SHA256SUMS.txt`. Letter case 
 
 The grey wave is the sound from the host. The blue wave is the sound the output device has played. The grey-only stretch at the right end has not been played yet, and its width is the latency.
 
-- **Target latency**: the delay from host to output device. Drag the ruler, or click the number to type a value. Raise it if you get dropouts
+- **Target latency**: the delay from host to output device. It follows the lowest value your host and device buffers allow until you drag the ruler or click the number to type one. Raise it if you get dropouts
 - **Device buffer**: the buffer size of the output device
 - **Mode**: shared by default. Exclusive bypasses the Windows mixer, and other programs cannot use the device at the same time
 - **Restore defaults**: the button at the bottom right of the panel
