@@ -23,8 +23,6 @@ VST3 plugin that sends DAW audio to a Windows playback device
 
 DeviceOut sends a track or bus to a chosen Windows playback device. ASIO audio never enters the Windows audio session, so apps such as Discord and OBS cannot capture it. DeviceOut can send it to a virtual cable for them to record.
 
-![DeviceOut panel](docs/images/editor-en.png)
-
 ## Downloads
 
 Files are on [Releases](https://github.com/MindsMaster/DeviceOut/releases). Restart the host or rescan plugins after installing.
@@ -62,6 +60,8 @@ The last two files are available from 1.2.1 on.
 Other virtual cables work the same way.
 
 ## Panel
+
+![DeviceOut panel](docs/images/editor-en.png)
 
 | Item | Description |
 |---|---|

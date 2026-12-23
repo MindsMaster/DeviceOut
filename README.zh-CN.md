@@ -23,8 +23,6 @@
 
 DeviceOut 把轨道或总线的声音输出到指定的 Windows 播放设备。ASIO 的声音不经过 Windows 音频会话，Discord、OBS 等软件采集不到，可由 DeviceOut 送到虚拟声卡供其录音。
 
-![DeviceOut 面板](docs/images/editor-zh.png)
-
 ## 下载
 
 从 [Releases](https://github.com/MindsMaster/DeviceOut/releases) 下载。安装后重启宿主或重新扫描插件。
@@ -62,6 +60,8 @@ DeviceOut 把轨道或总线的声音输出到指定的 Windows 播放设备。A
 其他虚拟声卡用法相同。
 
 ## 面板
+
+![DeviceOut 面板](docs/images/editor-zh.png)
 
 | 项目 | 说明 |
 |---|---|
