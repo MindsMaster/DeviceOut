@@ -1,76 +1,79 @@
-![DeviceOut](docs/images/hero-en.png)
+<div align="center">
 
-[![Email](https://img.shields.io/badge/Email-an5w1r%40163.com-blue.svg)](mailto:an5w1r@163.com)
-[![Discord](https://img.shields.io/badge/Discord-5865F2.svg?logo=discord&logoColor=white)](https://discord.invite.azuramc.cc)
-[![QQ](https://img.shields.io/badge/QQ-1046048297-12B7F5.svg?logo=qq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=QEsKQUh0Z2dhNgn2lQDrnRRGD0MALQvTfF3FPr5ZYOv8i/lKdNp8G6gjTgYrD/Rw&busi_data=eyJncm91cENvZGUiOiIxMDQ2MDQ4Mjk3IiwidG9rZW4iOiJRR3lINzRUTUt0U2M0bDRkeTRhTERCT0ZscFlsTUxBNm9TdjUwelYxZXN2dzdUWUlyWnY0Mi9oOHI3c2JBOEYrIiwidWluIjoiMTE3MzM0ODYxMCJ9&data=EuNu7PewjDdMH0GF2GuEOYyIXT8iT25RJajcGVD3qL5LXkiATxSyzB-gdxqgbbFkbRvkyzoiJQ_sJ8-tBfFbSuW4NYFdjzdIr5Z1E8reAiM&svctype=5&tempid=h5_group_info)
+<img src="docs/images/hero-en.png" alt="DeviceOut">
 
 # DeviceOut
 
+VST3 plugin that sends DAW audio to a Windows playback device
+
+[![Download](https://img.shields.io/badge/Download-e8590c?style=for-the-badge)](https://github.com/MindsMaster/DeviceOut/releases/latest)
+
+[![VST3](https://img.shields.io/badge/plugin-VST3-e8590c.svg)](#panel)
+[![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-1f6feb.svg)](#requirements)
+[![Release](https://img.shields.io/github/v/release/MindsMaster/DeviceOut.svg?label=release&color=2da44e)](https://github.com/MindsMaster/DeviceOut/releases)
+[![License](https://img.shields.io/badge/license-MIT-1b7c83.svg)](#license)
+
+[![Email](https://img.shields.io/badge/Email-an5w1r%40163.com-0078d4.svg?logo=maildotru&logoColor=white)](mailto:an5w1r@163.com)
+[![Discord](https://img.shields.io/badge/Discord-5865F2.svg?logo=discord&logoColor=white)](https://discord.invite.azuramc.cc)
+[![QQ](https://img.shields.io/badge/QQ-1046048297-12B7F5.svg?logo=qq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=QEsKQUh0Z2dhNgn2lQDrnRRGD0MALQvTfF3FPr5ZYOv8i/lKdNp8G6gjTgYrD/Rw&busi_data=eyJncm91cENvZGUiOiIxMDQ2MDQ4Mjk3IiwidG9rZW4iOiJRR3lINzRUTUt0U2M0bDRkeTRhTERCT0ZscFlsTUxBNm9TdjUwelYxZXN2dzdUWUlyWnY0Mi9oOHI3c2JBOEYrIiwidWluIjoiMTE3MzM0ODYxMCJ9&data=EuNu7PewjDdMH0GF2GuEOYyIXT8iT25RJajcGVD3qL5LXkiATxSyzB-gdxqgbbFkbRvkyzoiJQ_sJ8-tBfFbSuW4NYFdjzdIr5Z1E8reAiM&svctype=5&tempid=h5_group_info)
+
 [English](README.md) | [中文](README.zh-CN.md)
 
-Windows VST3. Push DAW bus audio to a system playback device.
+</div>
 
-When the interface is running ASIO, you may still want the host’s processed output in Discord, OBS, and similar apps.
+DeviceOut sends a track or bus to a chosen Windows playback device. ASIO audio never enters the Windows audio session, so apps such as Discord and OBS cannot capture it. DeviceOut can send it to a virtual cable for them to record.
 
-Under ASIO the host opens the device exclusively. That bus never enters the Windows audio session, so other programs cannot monitor it from the system side. The workaround is to send this audio to a loopback playback device (usually `CABLE Input`) and have those apps take the matching capture device (`CABLE Output`).
+![DeviceOut panel](docs/images/editor-en.png)
+
+## Downloads
+
+Files are on [Releases](https://github.com/MindsMaster/DeviceOut/releases). Restart the host or rescan plugins after installing.
+
+| File | Content | Install |
+|---|---|---|
+| `DeviceOut-Setup-<version>.exe` | Plugin and updater | Run |
+| `DeviceOut-<version>-vst3.zip` | Plugin only | Close the host, extract into a VST3 folder |
+| `SHA256SUMS.txt` | SHA-256 of the files above | `Get-FileHash <file>` |
+
+The last two files are available from 1.2.1 on.
+
+| VST3 folder | Access |
+|---|---|
+| `C:\Program Files\Common Files\VST3` | Administrator |
+| `%LOCALAPPDATA%\Programs\Common\VST3` | Standard user |
+
+`DeviceOut.vst3` is a folder and goes in whole, in one of the two places only. The zip version does not update itself, and its feedback buttons open GitHub Issues.
 
 ## Requirements
 
-- Windows 10 / 11, 64-bit
-- A VST3 host (Studio One, REAPER, Cubase, and others)
-- A loopback driver if you need a virtual mic. [VB-Audio Cable](https://vb-audio.com/Cable/) is recommended
-
-## Install VB-Cable
-
-1. Open [https://vb-audio.com/Cable/](https://vb-audio.com/Cable/)
-2. Download the free **VB-CABLE Driver**
-3. Unzip and run `VBCABLE_Setup_x64.exe` as administrator
-4. Reboot if Windows asks
-
-Windows then adds two devices:
-
-- **CABLE Input** — playback
-- **CABLE Output** — capture (the mic for voice apps)
-
-Any other loopback driver works the same way. VB is not required.
-
-## Install DeviceOut
-
-Run the installer. Restart the host or rescan plugins.
-
-### Install the .vst3 by hand
-
-If you would rather not run an installer, download `DeviceOut-<version>-vst3.zip`:
-
-1. Close the host
-2. Unzip it and put the whole `DeviceOut.vst3` folder in `C:\Program Files\Common Files\VST3`. Without administrator rights, use `%LOCALAPPDATA%\Programs\Common\VST3`
-3. Reopen the host or rescan plugins
-
-Keep a copy in only one of the two places. The zip has no updater, so it does not update itself: get new versions from [Releases](https://github.com/MindsMaster/DeviceOut/releases) and replace the folder. The feedback buttons in the plugin open GitHub Issues instead.
-
-### Check the file hash
-
-Every release from 1.2.1 on includes `SHA256SUMS.txt`. Open PowerShell in the download folder:
-
-```powershell
-Get-FileHash .\DeviceOut-Setup-<version>.exe -Algorithm SHA256
-```
-
-The result should match the line for that file in `SHA256SUMS.txt`. Letter case does not matter.
+| Item | Requirement |
+|---|---|
+| System | Windows 10 / 11, 64-bit |
+| Host | VST3 support, such as Studio One, REAPER and Cubase |
+| Virtual cable | Needed for other apps to record the audio, [VB-CABLE](https://vb-audio.com/Cable/) recommended |
 
 ## Usage
 
-1. Insert DeviceOut on a track or the master
-2. Click the device name at the bottom left of the panel and pick `CABLE Input`
-3. In Discord / OBS / other voice apps, set the microphone to `CABLE Output`
+1. Install VB-CABLE: extract it, run `VBCABLE_Setup_x64.exe` as administrator, reboot if asked
+2. Insert DeviceOut on a track or bus
+3. Click the device name at the bottom left of the panel and select `CABLE Input`
+4. In Discord, OBS and other apps, select `CABLE Output` as the microphone
 
-![editor](docs/images/editor-en.png)
+Other virtual cables work the same way.
 
-The grey wave is the sound from the host. The blue wave is the sound the output device has played. The grey-only stretch at the right end has not been played yet, and its width is the latency.
+## Panel
 
-- **Target latency**: the delay from host to output device. It follows the lowest value your host and device buffers allow until you drag the ruler or click the number to type one. Raise it if you get dropouts
-- **Device buffer**: the buffer size of the output device
-- **Mode**: shared by default. Exclusive bypasses the Windows mixer, and other programs cannot use the device at the same time
-- **Restore defaults**: the button at the bottom right of the panel
+| Item | Description |
+|---|---|
+| Grey wave | Sound from the host |
+| Blue wave | Sound the device has played |
+| Grey only, at the right end | Sound not played yet, its width is the latency |
+| Target latency | Delay from host to device, the lowest available by default. Drag the ruler or click the number to change it, raise it on dropouts |
+| Device buffer | Buffer size of the output device |
+| Mode | Shared by default. Exclusive bypasses the Windows mixer, and other programs cannot use the device at the same time |
+| Restore defaults | Button at the bottom right, resets the three settings above |
+| Settings | Button at the top right, with language, updates, anonymous statistics and feedback |
 
-Language, updates, anonymous statistics and feedback are in the settings at the top right.
+## License
+
+[MIT](LICENSE)
