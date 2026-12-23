@@ -1,12 +1,7 @@
 name: Release
-run-name: ${{ inputs.sha256 && 'Publish the release' || 'Draft the release' }}
 
 on:
   workflow_dispatch:
-    inputs:
-      sha256:
-        description: 留空则打包并建草稿 填入已扫描安装包的 SHA256 则正式发布
-        required: false
 
 permissions: {}
 
@@ -16,10 +11,14 @@ concurrency:
 
 jobs:
   draft:
-    if: github.ref == 'refs/heads/master' && inputs.sha256 == ''
+    if: github.ref == 'refs/heads/master'
     runs-on: windows-latest
     permissions:
+      actions: read
       contents: write
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sums: ${{ steps.package.outputs.sums }}
     defaults:
       run:
         shell: bash
@@ -29,60 +28,78 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Version
-        run: echo "VERSION=$(cargo pkgid --locked -p xtask | sed 's/.*[#@]//')" >> "$GITHUB_ENV"
-      - name: Stop if the release exists
+      - name: Check before building
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "v$VERSION" > /dev/null 2>&1; then
-            echo "::error::v$VERSION 已有 Release 或草稿"
+          version=$(cargo pkgid --locked -p xtask | sed 's/.*[#@]//')
+          reviewers=$(gh api "repos/$GH_REPO/environments/release" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+          if [ "$reviewers" -eq 0 ]; then
+            echo "::error::release 环境没有审批人"
             exit 1
           fi
-      - run: cargo xtask package
+          taken=$(gh release list --limit 100 --json tagName --jq '.[].tagName' && gh api "repos/$GH_REPO/git/matching-refs/tags/v$version" --jq '.[].ref | ltrimstr("refs/tags/")')
+          if grep -Fqx "v$version" <<< "$taken"; then
+            echo "::error::v$version 已有 Release、草稿或 tag"
+            exit 1
+          fi
+          mkdir -p packaging/out
+          awk -v v="## $version" '$0 == v {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > packaging/out/notes.md
+          test -s packaging/out/notes.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Package
+        id: package
+        run: |
+          cargo xtask package
+          echo "sums=$(sha256sum < packaging/out/SHA256SUMS.txt | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Installer smoke test
         shell: pwsh
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
         run: ./packaging/smoke-test.ps1 -Setup "packaging/out/DeviceOut-Setup-$env:VERSION.exe" -Zip "packaging/out/DeviceOut-$env:VERSION-vst3.zip" -Version $env:VERSION
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
           cd packaging/out
           previous=$(gh release view --json tagName --jq .tagName)
           {
-            printf '### SHA256\n\n| File | SHA256 |\n|---|---|\n'
+            printf '\n### SHA256\n\n| File | SHA256 |\n|---|---|\n'
             awk '{ printf "| %s | `%s` |\n", $2, $1 }' SHA256SUMS.txt
-            printf '\nVerify on Windows (PowerShell):\n`Get-FileHash .\\DeviceOut-Setup-%s.exe -Algorithm SHA256`\n' "$VERSION"
             printf '\n**Full Changelog**: %s/%s/compare/%s...v%s\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$previous" "$VERSION"
-          } > notes.md
+          } >> notes.md
           gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "DeviceOut $VERSION" --notes-file notes.md \
             "DeviceOut-Setup-$VERSION.exe" "DeviceOut-$VERSION-vst3.zip" SHA256SUMS.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    if: github.ref == 'refs/heads/master' && inputs.sha256 != ''
+    needs: draft
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
     env:
       GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.draft.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Version
-        run: echo "VERSION=$(cargo pkgid --locked -p xtask | sed 's/.*[#@]//')" >> "$GITHUB_ENV"
       # 密钥只交给已编好的程序
       - run: cargo build --locked --release -p xtask
       - name: Download the drafted files
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "v$VERSION" --dir packaging/out
-      - name: Match the scanned installer
+      - name: Match the packaged files
         env:
-          SCANNED: ${{ inputs.sha256 }}
-        run: grep -Fqx "${SCANNED,,}  DeviceOut-Setup-$VERSION.exe" packaging/out/SHA256SUMS.txt
+          SUMS: ${{ needs.draft.outputs.sums }}
+        run: |
+          echo "$SUMS  SHA256SUMS.txt" > "$RUNNER_TEMP/sums"
+          cd packaging/out
+          sha256sum --strict -c "$RUNNER_TEMP/sums" SHA256SUMS.txt
       - name: Sign the update feed
         env:
           DEVICEOUT_SIGN_KEY: ${{ secrets.DEVICEOUT_SIGN_KEY }}
