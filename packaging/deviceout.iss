@@ -155,7 +155,7 @@ Name: "{app}\Contents"; Flags: uninsalwaysuninstall
 Name: "{app}\Contents\x86_64-win"; Flags: uninsalwaysuninstall
 Name: "{app}\Contents\Resources"; Flags: uninsalwaysuninstall
 
-; 1.2.1 之前的更新器会留下这些副本
+; 1.3.0 之前的更新器会留下这些副本
 [InstallDelete]
 Type: files; Name: "{%TEMP}\deviceout-updater-*.exe"
 Type: files; Name: "{userappdata}\DeviceOut\deviceout-updater.exe"
@@ -222,7 +222,7 @@ begin
   end;
 end;
 
-{ 由 1.2.1 起的更新器传入 }
+{ 由 1.3.0 起的更新器传入 }
 function StartedByUpdater(): Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';

@@ -33,7 +33,7 @@ DeviceOut 把轨道或总线的声音输出到指定的 Windows 播放设备。A
 | `DeviceOut-<版本>-vst3.zip` | 仅插件 | 关闭宿主，解压到 VST3 目录 |
 | `SHA256SUMS.txt` | 以上文件的 SHA-256 | `Get-FileHash <文件>` |
 
-后两个文件从 1.2.1 起提供。
+后两个文件从 1.3.0 起提供。
 
 | VST3 目录 | 权限 |
 |---|---|

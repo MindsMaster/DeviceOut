@@ -33,7 +33,7 @@ Files are on [Releases](https://github.com/MindsMaster/DeviceOut/releases). Rest
 | `DeviceOut-<version>-vst3.zip` | Plugin only | Close the host, extract into a VST3 folder |
 | `SHA256SUMS.txt` | SHA-256 of the files above | `Get-FileHash <file>` |
 
-The last two files are available from 1.2.1 on.
+The last two files are available from 1.3.0 on.
 
 | VST3 folder | Access |
 |---|---|
