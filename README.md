@@ -74,6 +74,10 @@ Other virtual cables work the same way.
 | Restore defaults | Button at the bottom right, resets the three settings above |
 | Settings | Button at the top right, with language, updates, anonymous statistics and feedback |
 
+## Privacy
+
+Audio is never uploaded. The installer version sends usage statistics by default, and they can be turned off in the settings. The [privacy policy](PRIVACY.md) lists what is collected, how long it is kept and how to have it deleted.
+
 ## License
 
 [MIT](LICENSE)
