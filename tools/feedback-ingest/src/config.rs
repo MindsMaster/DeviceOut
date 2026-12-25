@@ -4,6 +4,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::session::Sessions;
+
 pub struct Hit {
     pub at: Instant,
 }
@@ -13,6 +15,7 @@ pub struct Limits {
     pub by_id: HashMap<String, Vec<Hit>>,
     pub admin_fail_ip: HashMap<String, Vec<Hit>>,
     pub ping_by_ip: HashMap<String, Vec<Hit>>,
+    pub sessions: Sessions,
     pub last_maintenance: Instant,
 }
 
@@ -27,6 +30,7 @@ pub struct Config {
     pub admin_fail_hour: u32,
     pub ping_rate_ip_hour: u32,
     pub max_files: u32,
+    pub ignored_ids: HashSet<String>,
 }
 
 pub fn load_dotenv() {
@@ -84,6 +88,15 @@ pub fn env_nonempty(name: &str) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+pub fn env_list(name: &str) -> HashSet<String> {
+    env_nonempty(name)
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 pub fn env_u32(name: &str, default: u32) -> u32 {

@@ -133,19 +133,15 @@ pub fn handle_ping(
     ping.locale = sanitize_field(&ping.locale, 128);
     ping.tz = sanitize_field(&ping.tz, 128);
 
-    let now = now_epoch();
-    if let Err(e) = store_ping(&cfg.dir, &ping, &ip, now) {
-        eprintln!("ping store error: {e}");
-        return text(500, "store");
-    }
-    {
+    if !cfg.ignored_ids.contains(&ping.telemetry_id) {
+        let now = now_epoch();
         let mut idx = index.lock().unwrap();
+        if let Err(e) = store_ping(&cfg.dir, &ping, &ip, now) {
+            eprintln!("ping store error: {e}");
+            return text(500, "store");
+        }
         idx.record(&ping, &ip, now);
         idx.flush(&cfg.dir, false);
     }
-    eprintln!(
-        "ping id={} v={} os={} ip={ip}",
-        ping.telemetry_id, ping.version, ping.os
-    );
     json_ok(&serde_json::json!({ "ok": true, "next": PING_INTERVAL_SECS }).to_string())
 }

@@ -1,16 +1,20 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::daily::{active_by_date, active_on};
 use crate::index::{Device, Index};
-use crate::store::{pings_file, ticket_count};
-use crate::util::{day_key, day_start, hour_label, hour_start, parse_iso_ts, OTHER, UNKNOWN};
+use crate::store::pings_file;
+use crate::util::{
+    date_prefix, day_key, day_start, hour_label, hour_start, parse_day_key, parse_iso_ts, OTHER,
+    UNKNOWN,
+};
 
 pub const LEGACY_PING_INTERVAL_SECS: u64 = 15 * 60;
-pub const ACTIVE_WINDOW_SECS: u64 = 30 * 86_400;
 const ONLINE_FACTOR: u64 = 3;
 const ONLINE_MIN_SECS: u64 = 15 * 60;
 const ONLINE_MAX_SECS: u64 = 60 * 60;
 const TREND_HOURS: u64 = 24;
+const PLACE_ROWS: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Window {
@@ -38,31 +42,22 @@ impl Window {
         }
     }
 
-    pub fn label(&self) -> String {
-        match self {
-            Window::All => "全部".into(),
-            Window::Days(d) => format!("{d} 天"),
-        }
-    }
-
-    fn holds(&self, device: &Device, now: u64) -> bool {
+    fn holds(&self, at: u64, now: u64) -> bool {
         match self {
             Window::All => true,
-            Window::Days(d) => now.saturating_sub(device.last_seen) <= d * 86_400,
+            Window::Days(d) => now.saturating_sub(at) <= d * 86_400,
         }
     }
 }
 
 #[derive(Debug)]
 pub struct DashStats {
-    pub total_users: usize,
-    pub active: usize,
+    pub total: usize,
     pub online: usize,
-    pub today_active: usize,
-    pub total_tickets: usize,
-    pub cohort: usize,
+    pub active: usize,
+    pub fresh: usize,
     pub trend_labels: Vec<String>,
-    pub trend_values: Vec<u32>,
+    pub trend_values: Vec<Option<u32>>,
     pub versions: Vec<(String, u32)>,
     pub locales: Vec<(String, u32)>,
     pub regions: Vec<(String, u32)>,
@@ -78,20 +73,18 @@ pub fn compute_stats(
 ) -> DashStats {
     let devices = index.devices();
     let online = devices.values().filter(|d| is_online(d, now)).count();
-    let active = devices
+    let fresh = devices
         .values()
-        .filter(|d| now.saturating_sub(d.last_seen) <= ACTIVE_WINDOW_SECS)
+        .filter(|d| window.holds(d.first_seen, now))
         .count();
-    let today = day_start(now, offset_min);
-    let today_active = devices.values().filter(|d| d.last_seen >= today).count();
 
-    let mut cohort = 0;
+    let mut active = 0;
     let mut versions: HashMap<String, u32> = HashMap::new();
     let mut locales: HashMap<String, u32> = HashMap::new();
     let mut regions: HashMap<String, u32> = HashMap::new();
     let mut os: HashMap<String, u32> = HashMap::new();
-    for device in devices.values().filter(|d| window.holds(d, now)) {
-        cohort += 1;
+    for device in devices.values().filter(|d| window.holds(d.last_seen, now)) {
+        active += 1;
         bump(&mut versions, &device.version);
         bump(&mut os, &os_family(&device.os));
         bump(&mut locales, &device.locale);
@@ -101,20 +94,21 @@ pub fn compute_stats(
         );
     }
 
-    let (trend_labels, trend_values) = trend(dir, now, offset_min);
+    let (trend_labels, trend_values) = match window {
+        Window::Days(1) => hourly_trend(dir, now, offset_min),
+        _ => daily_trend(dir, now, window),
+    };
 
     DashStats {
-        total_users: devices.len(),
-        active,
+        total: devices.len(),
         online,
-        today_active,
-        total_tickets: ticket_count(dir) as usize,
-        cohort,
+        active,
+        fresh,
         trend_labels,
         trend_values,
         versions: top_n(versions, 8),
-        locales: top_n(locales, 10),
-        regions: top_n(regions, 12),
+        locales: top_n(locales, PLACE_ROWS),
+        regions: top_n(regions, PLACE_ROWS),
         os: top_n(os, 8),
     }
 }
@@ -131,7 +125,28 @@ fn is_online(device: &Device, now: u64) -> bool {
     now.saturating_sub(device.last_seen) < online_window(device)
 }
 
-fn trend(dir: &Path, now: u64, offset_min: i32) -> (Vec<String>, Vec<u32>) {
+fn daily_trend(dir: &Path, now: u64, window: Window) -> (Vec<String>, Vec<Option<u32>>) {
+    let known = active_by_date(dir);
+    let today = day_start(now, 0);
+    let first = match window {
+        Window::Days(d) => today.saturating_sub((d - 1) * 86_400),
+        Window::All => known
+            .keys()
+            .filter_map(|date| parse_day_key(&date.replace('-', "")))
+            .min()
+            .unwrap_or(today),
+    };
+    (first..=today)
+        .step_by(86_400)
+        .map(|day| {
+            let date = date_prefix(day);
+            let active = known.get(&date).copied().or_else(|| active_on(dir, day));
+            (date, active)
+        })
+        .unzip()
+}
+
+fn hourly_trend(dir: &Path, now: u64, offset_min: i32) -> (Vec<String>, Vec<Option<u32>>) {
     let current = hour_start(now, offset_min);
     let oldest = current.saturating_sub((TREND_HOURS - 1) * 3600);
     let mut buckets: Vec<HashSet<String>> = (0..TREND_HOURS).map(|_| HashSet::new()).collect();
@@ -168,7 +183,7 @@ fn trend(dir: &Path, now: u64, offset_min: i32) -> (Vec<String>, Vec<u32>) {
     let labels = (0..TREND_HOURS)
         .map(|i| hour_label(oldest + i * 3600, offset_min))
         .collect();
-    let values = buckets.iter().map(|b| b.len() as u32).collect();
+    let values = buckets.iter().map(|b| Some(b.len() as u32)).collect();
     (labels, values)
 }
 
@@ -269,26 +284,47 @@ mod tests {
         for window in [Window::All, Window::Days(30), Window::Days(7)] {
             let stats = compute_stats(&index, &dir, NOW, 0, window);
             let sum = |v: &Vec<(String, u32)>| v.iter().map(|x| x.1).sum::<u32>() as usize;
-            assert_eq!(sum(&stats.versions), stats.cohort, "{window:?}");
-            assert_eq!(sum(&stats.os), stats.cohort, "{window:?}");
-            assert_eq!(sum(&stats.locales), stats.cohort, "{window:?}");
-            assert_eq!(sum(&stats.regions), stats.cohort, "{window:?}");
+            assert_eq!(sum(&stats.versions), stats.active, "{window:?}");
+            assert_eq!(sum(&stats.os), stats.active, "{window:?}");
+            assert_eq!(sum(&stats.locales), stats.active, "{window:?}");
+            assert_eq!(sum(&stats.regions), stats.active, "{window:?}");
         }
         let all = compute_stats(&index, &dir, NOW, 0, Window::All);
-        assert_eq!(all.cohort, 4);
-        assert_eq!(all.total_users, 4);
+        assert_eq!(all.active, 4);
+        assert_eq!(all.total, 4);
         assert_eq!(
-            compute_stats(&index, &dir, NOW, 0, Window::Days(30)).cohort,
+            compute_stats(&index, &dir, NOW, 0, Window::Days(30)).active,
             3
         );
         assert_eq!(
-            compute_stats(&index, &dir, NOW, 0, Window::Days(7)).cohort,
+            compute_stats(&index, &dir, NOW, 0, Window::Days(7)).active,
             3
         );
         assert_eq!(
-            compute_stats(&index, &dir, NOW, 0, Window::Days(1)).cohort,
+            compute_stats(&index, &dir, NOW, 0, Window::Days(1)).active,
             2
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_locale_and_region_keeps_its_own_row() {
+        let dir = temp("stats-places");
+        let mut index = Index::load(&dir, NOW);
+        let locales = [
+            "en-US", "ru-RU", "zh-CN", "ja-JP", "pt-BR", "en-GB", "fr-FR", "ko-KR", "tr-TR",
+            "de-DE", "en-AU", "es-AR", "pl-PL", "uk-UA", "et-EE", "en-ZM", "es-HN",
+        ];
+        for (i, locale) in locales.iter().enumerate() {
+            index.record(
+                &ping(&format!("d{i}"), locale, "Windows 11"),
+                "1.1.1.1",
+                NOW,
+            );
+        }
+        let stats = compute_stats(&index, &dir, NOW, 0, Window::All);
+        assert_eq!(stats.locales.len(), locales.len());
+        assert_eq!(stats.regions.len(), locales.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -331,36 +367,6 @@ mod tests {
     }
 
     #[test]
-    fn the_active_window_still_counts_a_month() {
-        let dir = temp("stats-active");
-        let index = seeded(&dir);
-        assert_eq!(
-            compute_stats(&index, &dir, NOW, 0, Window::Days(30)).active,
-            3
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn today_follows_the_viewer_offset() {
-        let dir = temp("stats-today");
-        let index = seeded(&dir);
-        assert_eq!(
-            compute_stats(&index, &dir, NOW, 0, Window::All).today_active,
-            2
-        );
-        assert_eq!(
-            compute_stats(&index, &dir, NOW, 480, Window::All).today_active,
-            2
-        );
-        assert_eq!(
-            compute_stats(&index, &dir, NOW, -660, Window::All).today_active,
-            1
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn the_trend_buckets_pings_by_the_viewer_hour() {
         let dir = temp("stats-trend");
         let index = Index::load(&dir, NOW);
@@ -393,16 +399,57 @@ mod tests {
         )
         .unwrap();
 
-        let stats = compute_stats(&index, &dir, NOW, 0, Window::All);
-        assert_eq!(stats.trend_values.iter().sum::<u32>(), 2);
-        assert_eq!(stats.trend_values[22], 1);
-        assert_eq!(stats.trend_values[18], 1);
+        let stats = compute_stats(&index, &dir, NOW, 0, Window::Days(1));
+        assert_eq!(stats.trend_values.iter().flatten().sum::<u32>(), 2);
+        assert_eq!(stats.trend_values[22], Some(1));
+        assert_eq!(stats.trend_values[18], Some(1));
         assert_eq!(stats.trend_labels[23], "12:00");
         assert_eq!(stats.trend_labels[0], "13:00");
 
-        let shifted = compute_stats(&index, &dir, NOW, 480, Window::All);
-        assert_eq!(shifted.trend_values.iter().sum::<u32>(), 2);
+        let shifted = compute_stats(&index, &dir, NOW, 480, Window::Days(1));
+        assert_eq!(shifted.trend_values.iter().flatten().sum::<u32>(), 2);
         assert_eq!(shifted.trend_labels[23], "20:00");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn longer_windows_trend_by_day_and_leave_gaps_open() {
+        let dir = temp("stats-daily");
+        let index = Index::load(&dir, NOW);
+        let day = |back: u64| date_prefix(NOW - back * 86_400);
+        std::fs::create_dir_all(dir.join("stats")).unwrap();
+        std::fs::write(
+            crate::daily::daily_path(&dir),
+            format!(
+                "{{\"date\":\"{}\",\"dau\":9}}\n{{\"date\":\"{}\",\"dau\":5}}\n",
+                day(9),
+                day(3)
+            ),
+        )
+        .unwrap();
+        for id in ["a", "b"] {
+            store_ping(&dir, &ping(id, "zh-CN", "Windows 11"), "1.1.1.1", NOW).unwrap();
+        }
+
+        let week = compute_stats(&index, &dir, NOW, 480, Window::Days(7));
+        assert_eq!(week.trend_labels[0], day(6));
+        assert_eq!(
+            week.trend_values,
+            [None, None, None, Some(5), None, None, Some(2)]
+        );
+        let all = compute_stats(&index, &dir, NOW, 480, Window::All);
+        assert_eq!(all.trend_labels.len(), 10);
+        assert_eq!(all.trend_values[0], Some(9));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_devices_are_counted_inside_the_window() {
+        let dir = temp("stats-fresh");
+        let mut index = seeded(&dir);
+        index.record(&ping("ghost", "", ""), "1.1.1.4", NOW);
+        let week = compute_stats(&index, &dir, NOW, 0, Window::Days(7));
+        assert_eq!((week.active, week.fresh), (4, 3));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -430,7 +477,6 @@ mod tests {
         assert_eq!(Window::parse(Some("0d")), Window::Days(30));
         assert_eq!(Window::parse(Some("99999d")), Window::Days(30));
         assert_eq!(Window::Days(7).key(), "7d");
-        assert_eq!(Window::All.label(), "全部");
     }
 
     #[test]

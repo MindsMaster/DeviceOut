@@ -79,6 +79,16 @@ impl Index {
         &self.devices
     }
 
+    pub fn remove(&mut self, id: &str) -> bool {
+        let known = self.devices.remove(id).is_some();
+        self.dirty |= known;
+        known
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
     pub fn len(&self) -> usize {
         self.devices.len()
     }

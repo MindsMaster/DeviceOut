@@ -161,10 +161,7 @@ pub fn forward(dir: &Path, payload: &Payload, ticket: &str, ip: &str) -> bool {
         let _ = std::fs::remove_file(&path);
         return false;
     }
-    eprintln!(
-        "ticket {ticket} id={} kind={} ip={ip}",
-        payload.feedback_id, payload.kind
-    );
+    eprintln!("ticket {ticket} kind={}", payload.kind);
     true
 }
 

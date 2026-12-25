@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::index::Device;
+use crate::store::pings_file;
 use crate::util::{date_prefix, parse_day_key};
 
 pub fn daily_path(dir: &Path) -> PathBuf {
@@ -65,13 +66,26 @@ fn append(path: &Path, lines: &[String]) -> std::io::Result<()> {
 }
 
 fn written_dates(dir: &Path) -> HashSet<String> {
+    active_by_date(dir).into_keys().collect()
+}
+
+pub fn active_by_date(dir: &Path) -> HashMap<String, u32> {
     let Ok(text) = std::fs::read_to_string(daily_path(dir)) else {
-        return HashSet::new();
+        return HashMap::new();
     };
     text.lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|v| v.get("date").and_then(|d| d.as_str()).map(str::to_string))
+        .filter_map(|v| {
+            let date = v.get("date")?.as_str()?.to_string();
+            let active = v.get("dau").and_then(|n| n.as_u64()).unwrap_or(0);
+            Some((date, active as u32))
+        })
         .collect()
+}
+
+pub fn active_on(dir: &Path, day: u64) -> Option<u32> {
+    let path = pings_file(dir, day);
+    path.exists().then(|| distinct_ids(&path).len() as u32)
 }
 
 fn ping_log_days(dir: &Path) -> Vec<(u64, PathBuf)> {
