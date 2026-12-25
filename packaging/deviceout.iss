@@ -142,6 +142,7 @@ th.LockedUninstall=ปลั๊กอินกำลังถูกโฮสต�
 
 [Files]
 Source: "..\target\bundled\{#MyBundleName}\*"; \
+    Excludes: "*.pdb"; \
     DestDir: "{app}"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\target\release\deviceout-updater.exe"; \
